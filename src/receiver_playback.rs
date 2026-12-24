@@ -89,14 +89,22 @@ pub fn spawn_playback(
     let shared_thread = Arc::clone(&shared);
     let thread = thread::Builder::new()
         .name("receiver-playback".into())
-        .spawn(move || match create_sink(&sink_cfg) {
-            Ok(sink) => {
-                let _ = tx.send(Ok(()));
-                let mut state = PlaybackState::new(receiver, sink, shared_thread);
-                state.run();
-            }
-            Err(e) => {
-                let _ = tx.send(Err(e));
+        .spawn(move || {
+            // Windows：播放线程提升为最高优先级并开启 1ms 定时器精度，避免系统默认 15.6ms 粒度/
+            // 调度延迟让喂数据线程错过提交时刻而产生偶发爆音或断音。
+            #[cfg(windows)]
+            let _timer_guard = crate::win_timing::HighResTimerGuard::new();
+            #[cfg(windows)]
+            crate::win_timing::set_current_thread_time_critical();
+            match create_sink(&sink_cfg) {
+                Ok(sink) => {
+                    let _ = tx.send(Ok(()));
+                    let mut state = PlaybackState::new(receiver, sink, shared_thread);
+                    state.run();
+                }
+                Err(e) => {
+                    let _ = tx.send(Err(e));
+                }
             }
         })
         .map_err(|e| format!("启动播放线程失败：{e}"))?;
@@ -214,7 +222,8 @@ impl PlaybackState {
         while self.shared.running.load(Ordering::SeqCst) {
             let now = now_us();
             self.tick(now);
-            let sleep_ms = if self.frame_duration_ms == FRAME_MS_5 { 2 } else { 4 };
+            // 配合 1ms 定时器精度缩短轮询间隔，降低帧提交时刻的抖动
+            let sleep_ms = if self.frame_duration_ms == FRAME_MS_5 { 1 } else { 2 };
             thread::sleep(Duration::from_millis(sleep_ms));
         }
     }

@@ -34,6 +34,8 @@ pub mod util;
 
 #[cfg(windows)]
 pub mod win_audio;
+#[cfg(windows)]
+pub mod win_timing;
 
 pub mod playback {
     //! 兼容别名：接收端播放管线模块。

@@ -109,6 +109,8 @@ impl UdpPort {
             let h = thread::Builder::new()
                 .name(format!("udp-recv-{}", self.local_port))
                 .spawn(move || {
+                    #[cfg(windows)]
+                    crate::win_timing::set_current_thread_highest();
                     let mut buf = [0u8; MAX_DATAGRAM];
                     while state.running.load(Ordering::SeqCst) {
                         match udp.recv_from(&mut buf) {
@@ -139,7 +141,10 @@ impl UdpPort {
             let state = Arc::clone(&self.state);
             let h = thread::Builder::new()
                 .name(format!("udp-send-{}", self.local_port))
-                .spawn(move || loop {
+                .spawn(move || {
+                    #[cfg(windows)]
+                    crate::win_timing::set_current_thread_highest();
+                    loop {
                     let packet = {
                         let mut q = state.queue.lock().unwrap();
                         if q.is_empty() {
@@ -190,6 +195,7 @@ impl UdpPort {
                     }
                     if sent_any {
                         state.fanout_frames_sent.fetch_add(1, Ordering::Relaxed);
+                    }
                     }
                 })
                 .ok();

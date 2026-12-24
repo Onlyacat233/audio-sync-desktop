@@ -88,13 +88,19 @@ pub fn start_local_monitor(
     let shared_t = Arc::clone(&shared);
     let thread = thread::Builder::new()
         .name("local-monitor".into())
-        .spawn(move || match create_sink(&SinkConfig::Cpal { device_name }) {
-            Ok(sink) => {
-                let _ = tx.send(Ok(()));
-                monitor_loop(shared_t, sink, session);
-            }
-            Err(e) => {
-                let _ = tx.send(Err(e));
+        .spawn(move || {
+            #[cfg(windows)]
+            let _timer_guard = crate::win_timing::HighResTimerGuard::new();
+            #[cfg(windows)]
+            crate::win_timing::set_current_thread_time_critical();
+            match create_sink(&SinkConfig::Cpal { device_name }) {
+                Ok(sink) => {
+                    let _ = tx.send(Ok(()));
+                    monitor_loop(shared_t, sink, session);
+                }
+                Err(e) => {
+                    let _ = tx.send(Err(e));
+                }
             }
         })
         .map_err(|e| format!("启动本机监听线程失败：{e}"))?;

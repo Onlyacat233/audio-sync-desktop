@@ -17,16 +17,17 @@
 | `adpcm.rs` | `codec/PcmCodec.kt` | 4:1 IMA ADPCM 编解码（3 字节状态头 + nibble） |
 | `opus_codec.rs` | `codec/OpusEncoder.kt` / `OpusDecoder.kt` | 纯 Rust Opus 封装（opus-pure），48kHz 立体声 20ms，i16 入口 |
 | `discovery.rs` | `core/Discovery.kt` | BEACON 编解码、名称截断、手动地址解析、发现列表（3s 过期、最多 16 项） |
-| `udp.rs` | `transport/UdpPort.kt` / `DiscoveryPort.kt` / `DiscoveryManager.kt` | 音频/控制 UDP（单收包线程 + fanout 发送线程，队列 64 帧，收发缓冲区 1MB，单播扇出/组播单发，组播加入离开；停止时断开 targets provider 引用避免端口泄漏）；发现端口 57430 与 DiscoveryService |
+| `udp.rs` | `transport/UdpPort.kt` / `DiscoveryPort.kt` / `DiscoveryManager.kt` | 音频/控制 UDP（单收包线程 + fanout 发送线程，队列 64 帧，收发缓冲区 1MB，单播扇出/组播单发，组播加入离开；停止时断开 targets provider 引用避免端口泄漏；Windows 下收发线程提升为高优先级）；发现端口 57430 与 DiscoveryService |
 | `source_session.rs` | `core/SourceSession.kt` | 源端会话状态机：槽位/peerId 分配、HELLO_ACK/PONG、STATS 评估、SET_DELAY、组播探测/切换/回退、SET_TRANSPORT |
 | `receiver_session.rs` | `core/ReceiverSession.kt` | 接收端会话状态机：握手重试、时钟同步、重连、STATS 上报、MCAST_ACK、SET_DELAY/SET_TRANSPORT；组播模式下持续迟到/欠载计入上报 loss_frames 以促使源端回退单播 |
 | `source_pipeline.rs` | `source/SourcePipeline.kt` | 采集队列（16/80）→ 编码线程（1ms/2ms）→ AUDIO 包 fanout；PCM 5ms 子帧拆分与均匀喂入；Opus→ADPCM 回退 |
 | `capture.rs` | `capture/SystemAudioCapture.kt` | 采集源抽象：ToneSource（测试音）、CpalInputSource（跨平台输入/监听设备）、WasapiLoopbackSource（Windows 设备回环）、ProcessLoopbackSource（Windows 进程回环：排除本进程树，float32 读取并乘增益补偿）；统一转换到 48kHz 立体声 20ms 帧与样本时钟时间戳 |
 | `sink.rs` | `playback/AudioPlayer.kt` | 输出端抽象：CpalSink（48kHz 立体声、支持设备常见全部采样格式 F32/I16/I32/U16/U8/I8/I24/U24/I64/U32/U64/F64、±0.1% 变速、输出延迟估计）、NullSink（录制校验）；设备枚举 |
-| `receiver_playback.rs` | `playback/ReceiverPlayback.kt` | 接收播放线程：提前 30ms 解码、readyQueue（8/40）、到期提交（15ms 节流/背压 2/6 帧）、统一隐蔽、欠载静音补帧、调度误差统计 |
+| `receiver_playback.rs` | `playback/ReceiverPlayback.kt` | 接收播放线程：提前 30ms 解码、readyQueue（8/40）、到期提交（15ms 节流/背压 2/6 帧）、统一隐蔽、欠载静音补帧、调度误差统计；Windows 下提升为最高线程优先级并启用 1ms 定时器精度（5ms 档 1ms / 20ms 档 2ms 轮询） |
 | `engine.rs` | `core/SyncEngine.kt` | 会话编排：启动/停止发送端与接收端、20ms 控制线程、BEACON 广播与探测应答、发现服务、状态快照；Windows 发送端系统声音采集时编排本机同步（本机监听 → 压低原声 → 进程回环采集，失败自动回退设备回环并提示） |
 | `win_audio.rs` | —（Android 由系统处理） | Windows 会话压低：独立 MTA 线程每 300ms 枚举默认输出设备的音频会话，把其他应用的会话音量临时压到 0.002（约 -54dB）并记录原音量，停止时恢复；恢复文件 `%TEMP%\audio-sync-duck-recovery.txt` 用于异常退出后的下次启动恢复 |
-| `local_monitor.rs` | —（Android 用闹钟通道延迟回放） | Windows 本机延迟监听：把采集帧按「采集时刻 + 会话延迟 D − 输出延迟」提交到本进程默认输出设备；仅与进程回环采集配合（排除本进程树，避免自激回声） |
+| `local_monitor.rs` | —（Android 用闹钟通道延迟回放） | Windows 本机延迟监听：把采集帧按「采集时刻 + 会话延迟 D − 输出延迟」提交到本进程默认输出设备；仅与进程回环采集配合（排除本进程树，避免自激回声）；监听线程提升为最高优先级并启用 1ms 定时器精度 |
+| `win_timing.rs` | — | Windows 定时与优先级辅助：`timeBeginPeriod(1)` 守卫（Drop 时恢复）与 `SetThreadPriority` 封装（播放/监听线程用 TIME_CRITICAL，UDP 线程用 HIGHEST） |
 | `ui.rs` | `ui/SyncScreen.kt` + `SyncViewModel.kt` | egui 界面（现代深色主题）：顶部栏（角色分段切换、运行状态徽标）、卡片式设置、指标磁贴、宽屏双栏 / 窄屏单栏自适应、发现列表与接收端卡片、Windows 本机延迟同步开关 |
 | `main.rs` | — | 入口：GUI / `--version` / `--help` / `--selftest` / `--devices`；Windows 发布版为 GUI 子系统（不弹终端窗口），CLI 模式附着父控制台输出 |
 
@@ -41,6 +42,7 @@
 - **发现服务**：UDP 57430 收包线程 + 200ms ticker（列表为空时每 2s 广播 PROBE，清理过期项）。
 - **本机同步压低线程**（Windows 发送端本机同步时）：MTA 线程首次立即扫描并压低，之后每 300ms 扫描新出现的其他应用音频会话；停止时恢复原音量。
 - **本机延迟监听线程**（Windows 发送端本机同步时）：4ms 循环按「采集时刻 + 延迟 D − 输出延迟」提交采集帧到本进程输出端，欠载补 20ms 静音帧。
+- **Windows 实时性**：`cpal` 启用 `realtime` 特性（WASAPI 回调线程走 MMCSS，运行时动态加载 `avrt.dll`）；播放与本机监听线程 `THREAD_PRIORITY_TIME_CRITICAL`，UDP 收发线程 `THREAD_PRIORITY_HIGHEST`；播放/监听线程持有 `timeBeginPeriod(1)` 守卫。
 - 采集/播放线程内不做阻塞式网络调用；会话锁内只做状态更新，发送回调内不重入会话。
 
 ## 与 Android 端的主要差异（v0.1）
@@ -76,7 +78,10 @@
   - `cargo test`：库单元测试 32 通过，`tests/session_flow.rs` 5 项通过（新增：发送端停止后 `UdpPort` 引用计数归 1、同端口重启可重新握手；组播无丢包但持续迟到/欠载时源端在宽限期 + 2 个 STATS 窗口内回退单播）；
   - 本机真实 UDP 组播环路探针（Engine 发送端 AUTO → 组播，无损 5ms，接收端空输出）：5.5 秒发送 1095 / 接收 1094 / 播放 1073 帧，丢包 0、迟到 0、欠载 0、延迟 D 160ms，收发两端均显示组播组地址；
   - 发布版 PE 子系统 = 2（GUI），无参数启动窗口正常且不弹终端；重定向/管道下 `--version`、`--devices` 输出正常。
-- **未覆盖**：真实 Android 手机联调、真实 Wi-Fi 环境下的组播丢包/回退效果、本机延迟播放的实际听感同步、真实声卡（非远程音频端点）的 WASAPI 回环与 cpal 输出、Linux 构建与运行、长时间稳定性。
+- **v0.1.3 补充（Windows 接收端偶发杂音排查与加固）**：
+  - 实测本机当前系统定时器精度为 1ms；发布版 `cpal` 启用 `realtime` 前后均由真实设备回环录音验证：无损 5ms 档播放 6.6 秒，稳态无静音窗口、无异常样本跳变，接收端迟到/丢包/欠载均为 0（RDP 远程音频端点会间歇掉线，探针出现 late 突增属端点消失而非播放逻辑）；
+  - 新增 `win_timing.rs` 与线程优先级/定时器加固，`cargo test` 32 单元 + 5 集成通过，发布版 `--selftest all` 四档 PASS；真实 Wi-Fi 偶发杂音是否消除需真机确认。
+- **未覆盖**：真实 Android 手机联调、真实 Wi-Fi 环境下的组播丢包/回退与偶发杂音效果、本机延迟播放的实际听感同步、真实声卡（非远程音频端点）的 WASAPI 回环与 cpal 输出、Linux 构建与运行、长时间稳定性。
 
 ## 网络与防火墙
 
