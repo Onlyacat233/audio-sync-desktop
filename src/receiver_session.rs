@@ -615,11 +615,21 @@ impl ReceiverSession {
         self.last_window_max_transit_ms = w.max_transit_ms;
         self.last_window_jitter_ms = w.jitter_ms;
         self.last_suggested_delay_ms = w.suggested_delay_ms;
+        // 组播下连续迟到/欠载同样破坏听感（无损 PCM 尤为明显，表现为持续卡顿与杂音），
+        // 但协议里源端的「组播异常回退单播」只看上报的 loss_frames，因此组播模式下把
+        // 迟到与欠载计入上报的 loss_frames，促使源端按既有回退逻辑切回单播；单播模式保持原语义。
+        let reported_loss = if self.transport_mode == TransportMode::Multicast {
+            w.loss_frames
+                .saturating_add(w.late_frames)
+                .saturating_add(w.underruns)
+        } else {
+            w.loss_frames
+        };
         let payload = StatsPayload {
             max_transit_ms: w.max_transit_ms.clamp(0, 0xFFFF) as u16,
             jitter_ms: w.jitter_ms.clamp(0, 0xFFFF) as u16,
             late_frames: w.late_frames.clamp(0, 0xFFFF) as u16,
-            loss_frames: w.loss_frames.clamp(0, 0xFFFF) as u16,
+            loss_frames: reported_loss.clamp(0, 0xFFFF) as u16,
             underruns: w.underruns.clamp(0, 0xFFFF) as u16,
             buffered_frames: w.buffered_frames.clamp(0, 0xFFFF) as u16,
             suggested_delay_ms: w.suggested_delay_ms.clamp(0, 0xFFFF) as u16,

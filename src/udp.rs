@@ -23,8 +23,8 @@ use crate::quality::TransportMode;
 
 /// 单个 UDP 数据报最大字节数（收发缓冲按此尺寸分配）。
 pub const MAX_DATAGRAM: usize = 2048;
-/// socket 收发缓冲区大小（吸收无损 5ms 档高包率与调度抖动）。
-const BUFFER_SIZE: usize = 256 * 1024;
+/// socket 收发缓冲区大小（吸收无损 5ms 档高包率、组播突发与系统调度抖动）。
+const BUFFER_SIZE: usize = 1024 * 1024;
 /// fanout 队列容量（帧）；满时丢最旧。
 const FANOUT_QUEUE_CAPACITY: usize = 64;
 
@@ -316,6 +316,10 @@ impl UdpPort {
     pub fn stop(&self) {
         self.state.running.store(false, Ordering::SeqCst);
         self.state.queue_cv.notify_all();
+        // 断开 targets provider 对会话的引用：发送端会话回调持有 UdpPort，形成引用环时
+        // 停止后 socket 不会关闭，导致重启会话无法重新绑定音频端口（Windows 上 SO_REUSEADDR 还会静默成功）。
+        self.state.targets.lock().unwrap().take();
+        *self.state.multicast.lock().unwrap() = None;
         self.leave_multicast();
         if let Some(h) = self.recv_thread.lock().unwrap().take() {
             let _ = h.join();

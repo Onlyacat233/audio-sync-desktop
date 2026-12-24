@@ -17,9 +17,9 @@
 | `adpcm.rs` | `codec/PcmCodec.kt` | 4:1 IMA ADPCM 编解码（3 字节状态头 + nibble） |
 | `opus_codec.rs` | `codec/OpusEncoder.kt` / `OpusDecoder.kt` | 纯 Rust Opus 封装（opus-pure），48kHz 立体声 20ms，i16 入口 |
 | `discovery.rs` | `core/Discovery.kt` | BEACON 编解码、名称截断、手动地址解析、发现列表（3s 过期、最多 16 项） |
-| `udp.rs` | `transport/UdpPort.kt` / `DiscoveryPort.kt` / `DiscoveryManager.kt` | 音频/控制 UDP（单收包线程 + fanout 发送线程，队列 64 帧，单播扇出/组播单发，组播加入离开）；发现端口 57430 与 DiscoveryService |
+| `udp.rs` | `transport/UdpPort.kt` / `DiscoveryPort.kt` / `DiscoveryManager.kt` | 音频/控制 UDP（单收包线程 + fanout 发送线程，队列 64 帧，收发缓冲区 1MB，单播扇出/组播单发，组播加入离开；停止时断开 targets provider 引用避免端口泄漏）；发现端口 57430 与 DiscoveryService |
 | `source_session.rs` | `core/SourceSession.kt` | 源端会话状态机：槽位/peerId 分配、HELLO_ACK/PONG、STATS 评估、SET_DELAY、组播探测/切换/回退、SET_TRANSPORT |
-| `receiver_session.rs` | `core/ReceiverSession.kt` | 接收端会话状态机：握手重试、时钟同步、重连、STATS 上报、MCAST_ACK、SET_DELAY/SET_TRANSPORT |
+| `receiver_session.rs` | `core/ReceiverSession.kt` | 接收端会话状态机：握手重试、时钟同步、重连、STATS 上报、MCAST_ACK、SET_DELAY/SET_TRANSPORT；组播模式下持续迟到/欠载计入上报 loss_frames 以促使源端回退单播 |
 | `source_pipeline.rs` | `source/SourcePipeline.kt` | 采集队列（16/80）→ 编码线程（1ms/2ms）→ AUDIO 包 fanout；PCM 5ms 子帧拆分与均匀喂入；Opus→ADPCM 回退 |
 | `capture.rs` | `capture/SystemAudioCapture.kt` | 采集源抽象：ToneSource（测试音）、CpalInputSource（跨平台输入/监听设备）、WasapiLoopbackSource（Windows 设备回环）、ProcessLoopbackSource（Windows 进程回环：排除本进程树，float32 读取并乘增益补偿）；统一转换到 48kHz 立体声 20ms 帧与样本时钟时间戳 |
 | `sink.rs` | `playback/AudioPlayer.kt` | 输出端抽象：CpalSink（48kHz 立体声、支持设备常见全部采样格式 F32/I16/I32/U16/U8/I8/I24/U24/I64/U32/U64/F64、±0.1% 变速、输出延迟估计）、NullSink（录制校验）；设备枚举 |
@@ -28,7 +28,7 @@
 | `win_audio.rs` | —（Android 由系统处理） | Windows 会话压低：独立 MTA 线程每 300ms 枚举默认输出设备的音频会话，把其他应用的会话音量临时压到 0.002（约 -54dB）并记录原音量，停止时恢复；恢复文件 `%TEMP%\audio-sync-duck-recovery.txt` 用于异常退出后的下次启动恢复 |
 | `local_monitor.rs` | —（Android 用闹钟通道延迟回放） | Windows 本机延迟监听：把采集帧按「采集时刻 + 会话延迟 D − 输出延迟」提交到本进程默认输出设备；仅与进程回环采集配合（排除本进程树，避免自激回声） |
 | `ui.rs` | `ui/SyncScreen.kt` + `SyncViewModel.kt` | egui 界面（现代深色主题）：顶部栏（角色分段切换、运行状态徽标）、卡片式设置、指标磁贴、宽屏双栏 / 窄屏单栏自适应、发现列表与接收端卡片、Windows 本机延迟同步开关 |
-| `main.rs` | — | 入口：GUI / `--version` / `--help` / `--selftest` |
+| `main.rs` | — | 入口：GUI / `--version` / `--help` / `--selftest` / `--devices`；Windows 发布版为 GUI 子系统（不弹终端窗口），CLI 模式附着父控制台输出 |
 
 ## 线程模型
 
@@ -51,6 +51,7 @@
 4. **播放输出端**：cpal 共享模式，输出延迟由回调时间戳估计（clamp 0..60ms）；要求输出设备支持 48kHz 立体声，兼容 cpal 全部 PCM 采样格式（F32/I16/I32/U16/U8/I8/I24/U24/I64/U32/U64/F64），自动选择 48kHz 立体声配置时优先 F32/I16 等高质量格式。输出端异常时上报错误并结束播放线程（不自动重建，需重启会话），比 Android 的看门狗重建更简单。
 5. **时间戳基准**：桌面端使用进程内单调时钟（us），与 Android 的 elapsedRealtime 数值不同但语义一致（协议只要求同一会话内单调）。
 6. **Windows 声音采集**：设备回环采集输出设备混音（f32/i16/i32 等，非 48kHz 或声道非立体声时自动重采样/混为 48kHz 立体声）；本机同步使用进程回环（排除本进程树，WAVEFORMATEXTENSIBLE float32 + AUTOCONVERTPCM 直接输出 48kHz 立体声，读出后乘增益还原被压低的信号）。
+7. **发布版不弹终端窗口**：Windows 发布版使用 GUI 子系统（`windows_subsystem = "windows"`），启动图形界面时不出现控制台窗口；带命令行参数时附着父控制台以便查看 `--version` / `--selftest` / `--devices` 输出。
 
 ## 测试与验证
 
@@ -71,7 +72,11 @@
   - 真实音频端点实验（独立进程循环播放 440Hz / 0.4 幅度测试音，进程回环排除本进程树）：未压低采集 RMS 9262.9、峰值 13138；压低到 0.002 后以 float32 采集 ×500 增益还原 RMS 9263.3、峰值 13138；会话音量 0.002 → 停止后恢复 1.0；
   - 引擎级本机同步探针：`local_monitor=true`、被压低会话 3 个（本进程除外）、进程回环稳定 20 帧/400ms 无丢帧、状态含本机同步提示、恢复文件运行中存在且停止后清除；
   - 界面渲染检查（egui 视口截图，1.5× 缩放）：接收端空闲、发送端空闲 / 运行中 / 窄屏单列均布局与中文渲染正常。
-- **未覆盖**：真实 Android 手机联调、本机延迟播放的实际听感同步、真实声卡（非远程音频端点）的 WASAPI 回环与 cpal 输出、Linux 构建与运行、长时间稳定性。
+- **v0.1.2 实际结果（Windows Server 2025 x64）**：
+  - `cargo test`：库单元测试 32 通过，`tests/session_flow.rs` 5 项通过（新增：发送端停止后 `UdpPort` 引用计数归 1、同端口重启可重新握手；组播无丢包但持续迟到/欠载时源端在宽限期 + 2 个 STATS 窗口内回退单播）；
+  - 本机真实 UDP 组播环路探针（Engine 发送端 AUTO → 组播，无损 5ms，接收端空输出）：5.5 秒发送 1095 / 接收 1094 / 播放 1073 帧，丢包 0、迟到 0、欠载 0、延迟 D 160ms，收发两端均显示组播组地址；
+  - 发布版 PE 子系统 = 2（GUI），无参数启动窗口正常且不弹终端；重定向/管道下 `--version`、`--devices` 输出正常。
+- **未覆盖**：真实 Android 手机联调、真实 Wi-Fi 环境下的组播丢包/回退效果、本机延迟播放的实际听感同步、真实声卡（非远程音频端点）的 WASAPI 回环与 cpal 输出、Linux 构建与运行、长时间稳定性。
 
 ## 网络与防火墙
 

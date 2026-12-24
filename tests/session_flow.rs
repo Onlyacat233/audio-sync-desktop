@@ -1,6 +1,7 @@
 //! 协议 v2 会话级互操作测试（确定性仿真时间，不依赖真实网络/声卡/手机）：
 //! 发送端 SourceSession 与接收端 ReceiverSession 直接对接，覆盖握手、时钟同步、音频收发与统计回传；
 //! 以及 AUTO 组播探测 → 切组播 → 组播不可达后回退单播的完整状态机。
+//! 另含发送端停止/重启的真实网络与端口回归测试。
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -285,4 +286,149 @@ fn receiver_rejects_spoofed_packets_and_bad_lengths() {
     bad[0] = 0;
     receiver.on_packet(&bad, source_addr, 10_000);
     assert!(receiver.dropped_packets() >= 4);
+}
+
+/// 发送端停止后再次启动：UDP 发送端口必须真正释放，重启后仍能在同一端口完成握手。
+#[test]
+fn source_stop_releases_udp_and_restart_accepts_hello() {
+    use std::net::UdpSocket;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+    use audio_sync_desktop::capture::CaptureConfig;
+    use audio_sync_desktop::clock::now_us;
+    use audio_sync_desktop::engine::{Engine, SourceOptions};
+
+    // 选一个空闲 UDP 端口，作为发送端会话端口
+    let probe_sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let port = probe_sock.local_addr().unwrap().port();
+    drop(probe_sock);
+
+    let make_opts = || SourceOptions {
+        device_name: "restart-test".to_string(),
+        quality: AudioQuality::Standard,
+        policy: TransportPolicy::Unicast,
+        capture: CaptureConfig::Tone,
+        bind_port: port,
+        discovery: false,
+        local_sync: false,
+    };
+    let send_hello_and_expect_ack = |target: SocketAddr, sock: &UdpSocket| -> bool {
+        let hello = HelloPayload {
+            device_id: [0x5Au8; 16],
+            local_port: sock.local_addr().unwrap().port(),
+            preferred_delay_ms: 0,
+        }
+        .encode();
+        let pkt = Packet::control(
+            PacketType::Hello,
+            0,
+            INVALID_PEER_ID,
+            SOURCE_PEER_ID,
+            0,
+            now_us(),
+            hello,
+        )
+        .encode();
+        if sock.send_to(&pkt, target).is_err() {
+            return false;
+        }
+        let deadline = Instant::now() + Duration::from_millis(1500);
+        let mut buf = [0u8; 2048];
+        while Instant::now() < deadline {
+            let Ok((n, _from)) = sock.recv_from(&mut buf) else {
+                continue;
+            };
+            if let Some(p) = Packet::decode(&buf[..n]) {
+                if p.ptype == PacketType::HelloAck {
+                    return true;
+                }
+            }
+        }
+        false
+    };
+
+    let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+    sock.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+    let target: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+
+    let mut engine = Engine::new();
+    engine.start_source(make_opts()).expect("首次启动发送端失败");
+    let udp1 = Arc::clone(&engine.source.as_ref().unwrap().udp);
+    assert_eq!(udp1.local_port, port, "首次启动应绑定到指定端口");
+    assert!(send_hello_and_expect_ack(target, &sock), "首次启动应能握手");
+
+    engine.stop_source();
+    // 停止后 RunningSource 及其持有的 UdpPort/Session 引用应全部释放（只剩测试持有的 udp1）
+    assert_eq!(
+        Arc::strong_count(&udp1),
+        1,
+        "停止发送端后 UdpPort 仍被其它对象持有（引用环导致端口泄漏）"
+    );
+    drop(udp1);
+
+    engine.start_source(make_opts()).expect("重启发送端失败");
+    assert_eq!(
+        engine.source.as_ref().unwrap().udp.local_port,
+        port,
+        "重启后应仍绑定到原端口"
+    );
+    assert!(
+        send_hello_and_expect_ack(target, &sock),
+        "重启后应能在原端口完成握手（手机重新连接）"
+    );
+    engine.stop_source();
+}
+
+/// 组播模式下没有序号缺口、但持续出现迟到/欠载（高抖动）时，也应触发源端回退单播。
+#[test]
+fn multicast_late_and_underrun_fallback_to_unicast() {
+    let source_addr: SocketAddr = SOURCE_ADDR.parse().unwrap();
+    let receiver_addr: SocketAddr = RECEIVER_ADDR.parse().unwrap();
+    let (mut source, mut receiver, to_receiver, to_source, _mc, mc_gate) =
+        make_pair(AudioQuality::Standard, TransportPolicy::Auto);
+    mc_gate.store(true, Ordering::SeqCst);
+    receiver.start(0);
+    let mut seq: u32 = 0;
+    let mut fallback_at: Option<i64> = None;
+    for step in 0..=700i64 {
+        let now = step * 10_000;
+        drain_to(&to_receiver, |d| receiver.on_packet(d, source_addr, now));
+        drain_to(&to_source, |d| source.on_packet(d, receiver_addr, now));
+        receiver.on_tick(now);
+        source.on_tick(now);
+        drain_to(&to_receiver, |d| receiver.on_packet(d, source_addr, now));
+        drain_to(&to_source, |d| source.on_packet(d, receiver_addr, now));
+        if source.transport_mode() == TransportMode::Multicast
+            && receiver.transport_mode() == TransportMode::Multicast
+        {
+            // 组播音频连续到达（无序号缺口），但模拟高抖动导致的迟到/播放丢弃
+            if now % 20_000 == 0 {
+                let pkt = source.build_audio_packet(seq, now, 0, &[0x66u8; 64]);
+                receiver.on_packet(&pkt, source_addr, now + 2_000);
+                seq += 1;
+            }
+            if now % 300_000 == 0 {
+                receiver.note_playback_late_drop(3);
+            }
+        }
+        if source.transport_fallback() {
+            fallback_at = Some(now);
+            break;
+        }
+        if now >= 3_500_000 {
+            // 到 3.5s 仍未回退时注入一帧单播音频，避免接收端按音频超时进入重连影响观测
+            if now == 3_500_000 {
+                let pkt = source.build_audio_packet(seq, now, 0, &[0x77u8; 64]);
+                receiver.on_packet(&pkt, source_addr, now + 2_000);
+                seq += 1;
+            }
+        }
+    }
+    let fb = fallback_at.expect("组播持续迟到/欠载时未回退单播");
+    assert!(
+        fb <= 4_000_000,
+        "组播高抖动回退应较快触发（宽限期 + 2 个 STATS 窗口），实际 {fb}us"
+    );
+    assert_eq!(source.transport_mode(), TransportMode::Unicast);
+    assert!(source.transport_fallback());
 }

@@ -667,7 +667,7 @@ impl Engine {
         let disc_ctrl = discovery.clone();
         let beacon_ctrl = Arc::clone(&beacon);
         let local_ip = detect_local_ip();
-        let control_thread = thread::Builder::new()
+        let control_thread = match thread::Builder::new()
             .name("source-control".into())
             .spawn(move || {
                 let mut last_beacon_us: i64 = 0;
@@ -689,11 +689,26 @@ impl Engine {
                     }
                     thread::sleep(Duration::from_millis(20));
                 }
-            })
-            .map_err(|e| {
+            }) {
+            Ok(h) => h,
+            Err(e) => {
+                // 启动失败时按与正常停止相同的顺序释放全部资源（避免端口/线程残留）
+                #[cfg(windows)]
+                if let Some(mut d) = ducker.take() {
+                    d.stop();
+                }
+                if let Some(m) = monitor.take() {
+                    m.stop();
+                }
+                capture.stop();
                 pipeline.stop();
-                format!("启动控制线程失败：{e}")
-            })?;
+                udp.stop();
+                if let Some(d) = &discovery {
+                    d.stop();
+                }
+                return Err(format!("启动控制线程失败：{e}"));
+            }
+        };
         // 立即广播一次 BEACON，缩短接收端首次发现等待
         if let Some(d) = &discovery {
             d.send_broadcast(&beacon.build(now_us()));
