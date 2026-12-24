@@ -1,0 +1,53 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "发布标签（如 v1.0.0）"
+        required: true
+        default: "v1.0.0"
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  windows-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Build (Windows x64)
+        shell: pwsh
+        run: ./scripts/build-windows.ps1
+
+      - name: Test
+        shell: pwsh
+        run: cargo test --locked
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:RELEASE_TAG
+          $exe = "dist/audio-sync-$tag-windows-x64.exe"
+          if (-not (Test-Path $exe)) { throw "Missing release asset: $exe" }
+          $title = if ($tag -eq 'v1.0.0') { 'v1.0.0 · 首个正式版' } else { $tag }
+          $notesFile = ".github/release-notes/$tag.md"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $exe --clobber
+          } elseif (Test-Path $notesFile) {
+            gh release create $tag $exe --title $title --notes-file $notesFile
+          } else {
+            gh release create $tag $exe --title $title --generate-notes
+          }
