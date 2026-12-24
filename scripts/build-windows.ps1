@@ -1,9 +1,9 @@
 ﻿<#
 .SYNOPSIS
-  构建 Windows 10/11 (x64) 发布版，并生成 dist/ 下的单文件 exe 与 zip 包。
+  构建 Windows 10/11 (x64) 发布版，并在 dist/ 下生成单文件 exe。
 
 .DESCRIPTION
-  - 读取 Cargo.toml 中的版本号（语义化版本），输出 dist/audio-sync-v<版本>-windows-x64.exe 与同名 .zip；
+  - 读取 Cargo.toml 中的版本号（语义化版本），输出 dist/audio-sync-v<版本>-windows-x64.exe；
   - 若工程路径包含中文等非 ASCII 字符，GNU 链接器（MinGW）无法输出：脚本会自动把 CARGO_TARGET_DIR
     指向纯 ASCII 目录（默认 %PUBLIC%\audio-sync-build\target）；
   - 使用 rustup 的 GNU 工具链时，raw-dylib 依赖需要 dlltool 与汇编器 as 可用：脚本会尝试把
@@ -51,24 +51,12 @@ if ($LASTEXITCODE -ne 0) { throw "cargo build 失败（退出码 $LASTEXITCODE�
 $built = Join-Path $targetDir 'release\audio-sync.exe'
 if (-not (Test-Path $built)) { throw "未找到构建产物：$built" }
 
-# 6) 打包到 dist/
+# 6) 输出到 dist/（仅保留单文件 exe）
 $dist = Join-Path $root 'dist'
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
 $name = "audio-sync-v$version-windows-x64"
 $exeOut = Join-Path $dist "$name.exe"
 Copy-Item $built $exeOut -Force
-$stage = Join-Path $dist $name
-New-Item -ItemType Directory -Force -Path $stage | Out-Null
-Copy-Item $exeOut (Join-Path $stage 'audio-sync.exe') -Force
-foreach ($doc in 'README.md', 'CHANGELOG.md', 'LICENSE', 'LICENSE.zh-CN') {
-  $src = Join-Path $root $doc
-  if (Test-Path $src) { Copy-Item $src (Join-Path $stage $doc) -Force }
-}
-$zip = Join-Path $dist "$name.zip"
-if (Test-Path $zip) { Remove-Item $zip -Force }
-Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -Force
-Remove-Item -Recurse -Force $stage
 
 $size = [math]::Round((Get-Item $exeOut).Length / 1MB, 2)
 Write-Host "完成：$exeOut（$size MB）"
-Write-Host "       $zip"

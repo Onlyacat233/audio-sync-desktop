@@ -15,14 +15,13 @@
    - `cargo test`（单元测试 + 协议互操作测试）；
    - `cargo build --release --bin audio-sync` 后运行 `audio-sync --selftest all`（同机回环自检，覆盖 4 档音质）；
    - 人工检查：界面启动、接收端/发送端按钮状态、发现列表与指标显示（见 docs/ARCHITECTURE.md 的"测试与验证"）。
-4. 构建发布包：`scripts/build-windows.ps1` / `scripts/build-linux.sh`，产物位于 `dist/`（已 gitignore，不提交）。
+4. 构建发布包：`scripts/build-windows.ps1`，产物位于 `dist/`（已 gitignore，不提交）。
 5. 提交并打标签：`git add -A && git commit -m "release: v<版本>" && git tag v<版本>`。
-6. 如需对外发布，再推送提交与标签到远端仓库并上传 `dist/` 中的压缩包（只上传必要文件，不带构建产物目录）。
+6. 如需对外发布，再推送提交与标签到远端仓库并上传 `dist/` 中的 exe（只上传必要文件，不带构建产物目录）。
 
 ## 产物命名
 
-- Windows：`dist/audio-sync-v<版本>-windows-x64.exe` 与 `dist/audio-sync-v<版本>-windows-x64.zip`（zip 内含 exe、README、CHANGELOG、LICENSE、LICENSE.zh-CN）。
-- Linux：`dist/audio-sync-v<版本>-linux-x64` 与 `dist/audio-sync-v<版本>-linux-x64.tar.gz`。
+- Windows：`dist/audio-sync-v<版本>-windows-x64.exe`（单文件可执行文件）。
 
 ## 构建环境提示（Windows + rustup GNU 工具链）
 

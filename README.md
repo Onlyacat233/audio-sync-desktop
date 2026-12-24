@@ -1,14 +1,13 @@
-# 音频同步 · 桌面端（Audio Sync for Windows / Linux）
+# Audio Sync for desktop
 
 [![Version](https://img.shields.io/badge/version-1.0.0-blue)](../../releases/latest)
 ![Platform](https://img.shields.io/badge/Windows-10%2F11%20x64-0078D4?logo=windows&logoColor=white)
-![Platform](https://img.shields.io/badge/Linux-x64-lightgrey?logo=linux&logoColor=black)
 ![Rust](https://img.shields.io/badge/Rust-1.80%2B-000000?logo=rust&logoColor=white)
 [![License: GPLNC-1.0](https://img.shields.io/badge/license-GPLNC--1.0-blue.svg)](LICENSE)
 
-局域网音频同步桌面端（Windows / Linux）：连接 Android 端（或另一台桌面端）的发送端，让电脑与手机同步出声；也可以把电脑正在播放的声音同步发送给多台接收端。与 Android 端 1.1.x 使用同一套协议（**协议 v2**）：一台设备播放声音，其他设备按统一延迟同步出声。
+Audio Sync for desktop（音频同步桌面端）是音频同步（Audio Sync）的 Windows 桌面端：连接 Android 端（或另一台桌面端）的发送端，让电脑与手机同步出声；也可以把电脑正在播放的声音同步发送给多台接收端。与 Android 端 1.1.x 使用同一套协议（**协议 v2**）：一台设备播放声音，其他设备按统一延迟同步出声。
 
-> LAN Wi‑Fi audio sync desktop client for Windows and Linux — receiver and source, protocol v2 compatible with Android 1.1.x.
+> LAN Wi‑Fi audio sync desktop app for Windows — receiver and source, protocol v2 compatible with Android 1.1.x.
 
 <p align="center">
   <img src="docs/images/source.png" width="430" alt="发送端界面" />
@@ -36,7 +35,7 @@
 ## 功能特性
 
 - **发送端（电脑播放的声音同步到手机）**
-  - **采集源**：Windows 使用 **WASAPI 回环 / 进程回环**采集系统正在播放的声音（音乐 / 视频 / 网页声均可）；Linux 选择 PulseAudio / PipeWire 的 **Monitor of …** 监听输入设备；另内置 **测试音源（440/660Hz）** 便于无音频设备时验证全链路。
+  - **采集源**：Windows 使用 **WASAPI 回环 / 进程回环**采集系统正在播放的声音（音乐 / 视频 / 网页声均可）；另内置 **测试音源（440/660Hz）** 便于无音频设备时验证全链路。
   - **Windows 本机延迟同步播放**（默认开启）：按会话延迟 D 在本机延迟播放采集到的系统声音，与手机等接收端同步；采集期间临时压低默认输出设备上其他应用的原声音量（约 -54dB），停止会话后自动恢复。可在发送端页关闭（关闭后本机原声立即出声，会比接收端提前约延迟 D）；系统不支持进程回环或启动失败时会自动回退为设备回环并提示。
   - **4 档音质**：无损（PCM 48kHz/16bit 直通，约 1.54Mbps，每 5ms 一个音频包）、高（Opus 384kbps）、标准（Opus 256kbps，默认）、省流（Opus 128kbps）；编码失败自动回退 ADPCM 384kbps。
   - **组播 / 单播传输**：默认「自动」，优先使用局域网组播（发送端只发一份，所有接收端共享，更省带宽与空口）；路由器 / AP 不支持组播、接收端收不到组播或持续明显丢包 / 卡顿（迟到、欠载）时自动回退单播并在本会话保持稳定；也可手动选择「组播」或「单播」。**注意：部分手机熄屏 / 锁屏后会暂停接收组播；若追求熄屏不断流，请选择「单播」。**
@@ -53,14 +52,13 @@
 
 ## 下载与运行
 
-- **下载**：从 [Releases](../../releases/latest) 下载：
-  - `audio-sync-v1.0.0-windows-x64.exe`：Windows 单文件版（约 8.1 MB）；
-  - `audio-sync-v1.0.0-windows-x64.zip`：含 `audio-sync.exe`、README、CHANGELOG 与许可证（约 4 MB）。
+- **下载**：从 [Releases](../../releases/latest) 下载单个可执行文件：
+  - `audio-sync-v1.0.0-windows-x64.exe`：Windows 单文件版（约 8.1 MB），双击即可运行，无需安装。
 - **系统要求**：Windows 10（建议 1809 及以上）/ Windows 11，x64。发布版为单个 `audio-sync.exe`，仅依赖 Windows 系统 DLL（含系统自带的 msvcrt / OpenGL32 等），无需安装 VC++ 运行库或 MinGW 运行库。
 - **运行**：双击 `audio-sync.exe` 打开图形界面（启动不会弹出终端窗口）。首次运行如弹出 Windows 防火墙提示，请允许 **专用网络**（UDP 57421、57430），否则自动发现或连接会失败。
 - **命令行诊断**：在终端执行 `audio-sync.exe --version`、`audio-sync.exe --devices` 或 `audio-sync.exe --selftest all` 可查看版本、设备列表与同机自检结果。
-- **版本兼容**：仅与 Android 端 **1.1.x（协议 v2）** 互通；不兼容 Android 1.0.x。Linux 版与 Windows 版共用同一套源码，目前提供 Windows 预编译发布包，Linux 需从源码构建（见 [从源码构建](#从源码构建)）。
-- 界面中文字体从系统字体加载（Windows 微软雅黑 / 黑体 / 宋体；Linux Noto CJK / 文泉驿等）。
+- **版本兼容**：仅与 Android 端 **1.1.x（协议 v2）** 互通；不兼容 Android 1.0.x。
+- 界面中文字体从系统字体加载（微软雅黑 / 黑体 / 宋体）。
 
 ## 使用说明
 
@@ -75,8 +73,7 @@
 
 1. 切换到「发送端」，选择音质（默认「标准 256k」）、传输方式（默认「自动」）。这些是会话级设置：**会话运行中不可修改，停止后重新选择并在下一次会话生效**。
 2. 选择音频采集源：
-   - Windows：「系统声音」+ 默认开启「本机延迟同步播放」（自动采集默认输出设备的系统声音，并在本机按延迟 D 延迟播放）；关闭开关后可手动指定回环设备，但本机原声会比接收端提前约延迟 D；
-   - Linux：「系统声音（监听输入设备）」+ 对应 `Monitor of …` 设备；
+   - 「系统声音」+ 默认开启「本机延迟同步播放」（自动采集默认输出设备的系统声音，并在本机按延迟 D 延迟播放）；关闭开关后可手动指定回环设备，但本机原声会比接收端提前约延迟 D；
    - 或「测试音源（440/660Hz）」做无音频设备验证。
 3. 点「开始会话」，界面显示「本机地址」（如 `192.168.1.5:57421`）。在 Android 接收端中自动发现本机，或手动输入该地址连接。
 4. **本机播放说明**：Windows 默认开启「本机延迟同步播放」：电脑本机按延迟 D（默认 160ms）延迟播放采集到的系统声音，与手机等接收端保持同步；采集期间其他应用的原声音量会被临时压低到约 -54dB，停止会话后自动恢复。若关闭该开关，或系统不支持进程回环采集而自动回退，则本机原声立即出声、会比接收端提前约延迟 D，界面会给出提示。
@@ -97,7 +94,7 @@
 
 - 所有设备连接同一 Wi‑Fi / 局域网（或手机热点），关闭 VPN，路由器需关闭 **AP 隔离**（客户端隔离），否则设备无法互连、自动发现也会失效。
 - 使用端口：音频 / 控制 **UDP 57421**（单播与组播 `239.255.X.Y` 共用，TTL=1 仅限本网段），自动发现 **UDP 57430**。
-- Windows 首次监听会弹出防火墙提示，请允许 **专用网络**；Linux 防火墙示例：`sudo ufw allow 57421/udp && sudo ufw allow 57430/udp`。
+- Windows 首次监听会弹出防火墙提示，请允许 **专用网络**（UDP 57421、57430）。
 - **带宽**：无损档约 1.54Mbps / 接收端；高 384kbps、标准 256kbps、省流 128kbps。组播时发送端只发一份流量，实际转发效率取决于路由器 / AP。
 - **组播回退**：自动模式下若 800ms 内探测不到组播、接收端持续收不到组播音频，或接收端在组播下持续丢包 / 卡顿（迟到、欠载），源端会自动回退单播并在本会话保持；Wi‑Fi 组播丢包严重或网络不支持组播时，也可以直接在发送端选「单播」。
 - 建议使用 5GHz Wi‑Fi，尤其是无损档或连接设备较多时。
@@ -137,7 +134,6 @@
 - **接收端一直「连接中」/ 发现不到**：确认发送端与电脑在同一局域网、关闭 VPN / AP 隔离、防火墙放行 UDP 57421 / 57430；仍不行时在发送端界面查看「本机地址」，接收端手动输入 `IP` 或 `IP:端口`。
 - **发送端停止后重新开始连不上**：请确认使用 v1.0.0 或更新版本；停止后等待约 1 秒再重新开始会话，接收端重新自动发现或输入发送端「本机地址」连接。
 - **Windows 发送端没有声音 / 采集不到**：确认系统正在通过默认输出设备播放声音；本工具采集的是**系统声音**（不是麦克风）。开启「本机延迟同步播放」时自动采集默认输出设备；关闭该开关后如手动指定了回环设备，请确认选择的是正在播放声音的输出设备（使用耳机 / 蓝牙时选择对应设备）。
-- **Linux 发送端采集不到**：请在采集源下拉框选择 `Monitor of <你的输出设备>`（需 PulseAudio 或 PipeWire 的 pulse 兼容层）；不同发行版设备命名可能不同。
 - **输出设备不支持 / 采样格式问题**：接收端要求输出设备支持 48kHz 立体声（默认格式为 U8 / U16 / I16 / I32 / F32 等常见采样格式均可，优先选择高质量格式）；若界面提示设备不支持 48kHz 立体声，请在系统声音设置中切换输出设备或把设备格式设为 48kHz。
 - **接收端组播卡顿 / 有杂音**：组播在 Wi‑Fi 上丢包或抖动较大时可能出现卡顿与杂音，自动模式下源端检测到持续丢包 / 迟到 / 欠载后会自动回退单播；追求稳定请直接在发送端选择「单播」。若界面「迟到 / 丢包 / 欠载」计数持续增长，通常说明无线网络质量不佳，可改用 5GHz、靠近路由器或降低音质档位。
 - **怎么选音质**：默认「标准 256k」适合大多数场景；想要更好音质可选「高 384k」；「无损」为 PCM 原始数据约 1.54Mbps / 接收端，建议 5GHz、设备不多时使用；网络拥挤或连接设备多时选「省流 128k」。
@@ -147,8 +143,7 @@
 ## 已知限制
 
 - 同一台设备同一时刻只能运行一个角色（接收端或发送端）。
-- 目前提供 Windows 预编译发布包；Linux 版共用同一套源码，需按下方步骤从源码构建（需要安装 ALSA 开发库）。
-- Linux 发送端不接管本机播放（本机原声立即出声）；Windows 发送端默认开启本机延迟同步播放（见上文说明）。
+- Windows 发送端默认开启本机延迟同步播放；系统不支持进程回环采集时会自动回退为设备回环并提示（见上文说明）。
 - 桌面端发送端编码使用纯 Rust Opus 实现（opus-pure），与 Android 端 MediaCodec 的码率降级策略略有不同：初始化失败才回退 ADPCM，不做 384k→256k→96k 的逐级降码率尝试。
 - 组播受路由器 / AP 的组播支持与网络环境影响（AP 隔离、组播过滤、IGMP Snooping 等），部分网络只能使用单播；组播异常回退单播后同一会话不再切回。
 - 无损档带宽约 1.54Mbps / 接收端，且每 5ms 一个音频包，性能较弱或拥塞网络不建议使用。
@@ -175,11 +170,6 @@
 
 - 推荐使用 rustup 的 **MSVC 工具链**（rustup 默认配置，需要安装 Visual Studio 生成工具），不受非 ASCII 工程路径与 GNU 工具链 raw-dylib / dlltool 问题影响。使用 GNU 工具链（`stable-x86_64-pc-windows-gnu`）时的注意事项见 [docs/RELEASE.md](docs/RELEASE.md)。
 - 若使用 GNU 工具链且工程位于中文等非 ASCII 路径，构建脚本会自动把 `CARGO_TARGET_DIR` 指向纯 ASCII 目录（默认 `%PUBLIC%\audio-sync-build\target`）。
-
-```bash
-# Linux（Debian/Ubuntu 需先安装：sudo apt install build-essential pkg-config libasound2-dev）
-./scripts/build-linux.sh
-```
 
 - 单元测试与协议互操作测试：`cargo test`
 - 同机回环自检：`audio-sync --selftest`（或 `--selftest all` 测全部 4 档音质）

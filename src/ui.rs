@@ -1574,11 +1574,11 @@ pub fn run_gui() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1020.0, 760.0])
             .with_min_inner_size([880.0, 620.0])
-            .with_title("音频同步 · 桌面端"),
+            .with_title("Audio Sync for desktop"),
         ..Default::default()
     };
     eframe::run_native(
-        "音频同步 · 桌面端",
+        "Audio Sync for desktop",
         options,
         Box::new(|cc| Ok(Box::new(AudioSyncApp::new(cc)))),
     )
