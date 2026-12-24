@@ -29,7 +29,6 @@
 - 含中文等非 ASCII 字符的工程路径：MinGW 链接器无法在该路径下输出可执行文件，构建脚本会自动把
   `CARGO_TARGET_DIR` 指向 ASCII 目录（默认 `%PUBLIC%\audio-sync-build\target`）。
 - `windows-*` 等 crate 使用 raw-dylib，rustc 在 GNU 工具链下需要调用 `dlltool` 与汇编器 `as`。
-  v0.1.0 在 Rust 1.100.1 `stable-x86_64-pc-windows-gnu` 上实测：工具链自带的 `dlltool` 未附带 `as.exe`；
-  且其 `--temp-prefix xxx:`（末尾带冒号）在 Windows 下会导致读取临时目标文件失败（MSYS2 binutils 2.47 的 dlltool 同样失败）。
+  部分 GNU 工具链自带的 `dlltool` 未附带 `as.exe`，且其 `--temp-prefix xxx:`（末尾带冒号）在 Windows 下会导致读取临时目标文件失败；
   该环境下需要一个包装版 `dlltool`（显式 `-S <as.exe>`，并把 `--temp-prefix` 末尾冒号换为下划线）放在 `PATH` 最前。
   **推荐改用 MSVC 工具链**（需要 Visual Studio 生成工具），不受非 ASCII 路径与 dlltool 问题影响。
