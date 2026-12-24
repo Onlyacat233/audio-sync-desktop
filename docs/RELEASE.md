@@ -21,7 +21,7 @@
 
 ## 产物命名
 
-- Windows：`dist/audio-sync-v<版本>-windows-x64.exe` 与 `dist/audio-sync-v<版本>-windows-x64.zip`（zip 内含 exe、README、CHANGELOG、LICENSE）。
+- Windows：`dist/audio-sync-v<版本>-windows-x64.exe` 与 `dist/audio-sync-v<版本>-windows-x64.zip`（zip 内含 exe、README、CHANGELOG、LICENSE、LICENSE.zh-CN）。
 - Linux：`dist/audio-sync-v<版本>-linux-x64` 与 `dist/audio-sync-v<版本>-linux-x64.tar.gz`。
 
 ## 构建环境提示（Windows + rustup GNU 工具链）

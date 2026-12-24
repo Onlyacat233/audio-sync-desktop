@@ -17,3 +17,4 @@
 - 桌面端发送时不接管本机播放：电脑原声立即出声，接收端按延迟 D 播放。
 - Linux 版与 Windows 版同源码构建，本版未在 Linux 环境实测运行；真实 Android 手机联调需按 README 步骤实测。
 - 明文 UDP、无加密鉴权，仅限可信局域网使用；不兼容 Android 1.0.x。
+- 许可证：GPLNC-1.0（GPL-3.0-only 附加「拒用 Claude 条款」，与 Android 端一致）。

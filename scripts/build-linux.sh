@@ -21,7 +21,7 @@ chmod +x "dist/$NAME"
 
 STAGE="$(mktemp -d)"
 cp "dist/$NAME" "$STAGE/audio-sync"
-for doc in README.md CHANGELOG.md LICENSE; do
+for doc in README.md CHANGELOG.md LICENSE LICENSE.zh-CN; do
   [ -f "$doc" ] && cp "$doc" "$STAGE/$doc"
 done
 tar -C "$STAGE" -czf "dist/$NAME.tar.gz" .

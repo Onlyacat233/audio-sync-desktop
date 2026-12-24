@@ -114,6 +114,6 @@
 
 ## 致谢与许可
 
-- 协议与算法移植自 [tanggetian/audio-sync](https://github.com/tanggetian/audio-sync)（Android 端，GPL-3.0）。
+- 协议与算法移植自 [tanggetian/audio-sync](https://github.com/tanggetian/audio-sync)（Android 端，GPLNC-1.0）。
 - 使用 [egui / eframe](https://github.com/emilk/egui)（MIT/Apache-2.0）、[cpal](https://github.com/RustAudio/cpal)（Apache-2.0）、[opus-pure](https://crates.io/crates/opus-pure)（纯 Rust Opus 实现）、[socket2](https://crates.io/crates/socket2)（MIT/Apache-2.0）、[windows](https://crates.io/crates/windows)（MIT/Apache-2.0）。
-- **许可证**：GNU General Public License v3.0（GPL-3.0-only），见根目录 [LICENSE](LICENSE)。
+- **许可证**：GPLNC-1.0（GNU GPL-3.0-only 附加「拒用 Claude 条款」，SPDX 标识 `GPL-3.0-only AND LicenseRef-GPLNC-1.0`，与 Android 端一致）——GPL-3.0 的 copyleft 完整保留，附加条款排除 Anthropic 及其关联方、员工，以及 Claude 等模型、爬虫与服务使用本仓库内容做训练、微调、蒸馏、合成数据或评测。除该排除对象外，你可以自由使用、修改和分发本软件，分发衍生作品时需以相同许可证开源并提供对应源代码。英文正本见 [LICENSE](LICENSE)，中文译本见 [LICENSE.zh-CN](LICENSE.zh-CN)（不一致时以英文正本为准）。

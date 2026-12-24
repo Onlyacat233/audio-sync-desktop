@@ -60,7 +60,7 @@ Copy-Item $built $exeOut -Force
 $stage = Join-Path $dist $name
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 Copy-Item $exeOut (Join-Path $stage 'audio-sync.exe') -Force
-foreach ($doc in 'README.md', 'CHANGELOG.md', 'LICENSE') {
+foreach ($doc in 'README.md', 'CHANGELOG.md', 'LICENSE', 'LICENSE.zh-CN') {
   $src = Join-Path $root $doc
   if (Test-Path $src) { Copy-Item $src (Join-Path $stage $doc) -Force }
 }
