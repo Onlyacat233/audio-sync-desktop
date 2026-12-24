@@ -1,0 +1,39 @@
+[package]
+name = "audio-sync-desktop"
+version = "0.1.0"
+edition = "2021"
+description = "音频同步桌面端（Windows / Linux）：局域网音频同步接收端与发送端，兼容 Android 端协议 v2"
+license = "GPL-3.0-only"
+rust-version = "1.80"
+
+[lib]
+name = "audio_sync_desktop"
+path = "src/lib.rs"
+
+[[bin]]
+name = "audio-sync"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts", "wayland", "x11", "system_fonts", "clipboard", "links"] }
+cpal = "0.18.2"
+opus-pure = "0.2.6"
+socket2 = "0.6.7"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.101.0", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_Media_Audio",
+    "Win32_Media_KernelStreaming",
+    "Win32_System_Threading",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_UI_Shell_PropertiesSystem",
+] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
+codegen-units = 1

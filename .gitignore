@@ -1,0 +1,6 @@
+/target/
+/dist/
+*.log
+*.wav
+*.pcm
+.internal/

@@ -1,0 +1,35 @@
+# 发布与版本管理
+
+## 版本号规则
+
+- 采用语义化版本 `主.次.修订`（MAJOR.MINOR.PATCH），版本号唯一来源是 `Cargo.toml` 的 `version`。
+- `0.x` 为验证/预览阶段：协议与界面可能随版本调整，不承诺向后兼容。
+- `1.0.0` 起：同主版本内保持与 Android 端协议 v2 的互通；协议不兼容变更时升主版本。
+- Git 标签格式：`v<版本>`，例如 `v0.1.0`（与 Android 端 audio-sync 仓库的标签风格一致）。
+
+## 每次发布流程
+
+1. 更新 `Cargo.toml` 中的 `version`（如 `0.1.0` → `0.2.0`）。
+2. 更新用户向 `CHANGELOG.md`（保持简短：新增功能 / 修复 / 注意与限制），必要时同步 `README.md` 的版本与说明。
+3. 验证：
+   - `cargo test`（单元测试 + 协议互操作测试）；
+   - `cargo build --release --bin audio-sync` 后运行 `audio-sync --selftest all`（同机回环自检，覆盖 4 档音质）；
+   - 人工检查：界面启动、接收端/发送端按钮状态、发现列表与指标显示（见 docs/ARCHITECTURE.md 的"测试与验证"）。
+4. 构建发布包：`scripts/build-windows.ps1` / `scripts/build-linux.sh`，产物位于 `dist/`（已 gitignore，不提交）。
+5. 提交并打标签：`git add -A && git commit -m "release: v<版本>" && git tag v<版本>`。
+6. 如需对外发布，再推送提交与标签到远端仓库并上传 `dist/` 中的压缩包（只上传必要文件，不带构建产物目录）。
+
+## 产物命名
+
+- Windows：`dist/audio-sync-v<版本>-windows-x64.exe` 与 `dist/audio-sync-v<版本>-windows-x64.zip`（zip 内含 exe、README、CHANGELOG、LICENSE）。
+- Linux：`dist/audio-sync-v<版本>-linux-x64` 与 `dist/audio-sync-v<版本>-linux-x64.tar.gz`。
+
+## 构建环境提示（Windows + rustup GNU 工具链）
+
+- 含中文等非 ASCII 字符的工程路径：MinGW 链接器无法在该路径下输出可执行文件，构建脚本会自动把
+  `CARGO_TARGET_DIR` 指向 ASCII 目录（默认 `%PUBLIC%\audio-sync-build\target`）。
+- `windows-*` 等 crate 使用 raw-dylib，rustc 在 GNU 工具链下需要调用 `dlltool` 与汇编器 `as`。
+  v0.1.0 在 Rust 1.100.1 `stable-x86_64-pc-windows-gnu` 上实测：工具链自带的 `dlltool` 未附带 `as.exe`；
+  且其 `--temp-prefix xxx:`（末尾带冒号）在 Windows 下会导致读取临时目标文件失败（MSYS2 binutils 2.47 的 dlltool 同样失败）。
+  该环境下需要一个包装版 `dlltool`（显式 `-S <as.exe>`，并把 `--temp-prefix` 末尾冒号换为下划线）放在 `PATH` 最前。
+  **推荐改用 MSVC 工具链**（需要 Visual Studio 生成工具），不受非 ASCII 路径与 dlltool 问题影响。
