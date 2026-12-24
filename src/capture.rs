@@ -639,7 +639,386 @@ pub mod wasapi {
         Ok(())
     }
 
-    /// 保留给未来使用的空指针辅助（避免 NonNull 未使用告警）。
+
+    /// 进程回环采集（Windows 10 2004+ / Server 2022+）：采集「除本进程树以外所有进程」的声音。
+    /// 本机延迟监听经默认输出设备播放，属于本进程，不会被再次采集（避免自激回声）。
+    pub mod proc_loopback {
+        use super::*;
+        use std::sync::Condvar;
+
+        use windows::core::{GUID, HRESULT, Interface};
+        use windows::Win32::Media::Audio::{
+            ActivateAudioInterfaceAsync, IActivateAudioInterfaceAsyncOperation,
+            IActivateAudioInterfaceCompletionHandler, IAudioCaptureClient, IAudioClient,
+            AUDIOCLIENT_ACTIVATION_PARAMS, AUDIOCLIENT_ACTIVATION_PARAMS_0,
+            AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK, AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS,
+            AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
+            AUDCLNT_STREAMFLAGS_LOOPBACK, PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
+            VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
+            WAVEFORMATEXTENSIBLE_0,
+        };
+        use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+        use windows::Win32::System::Com::BLOB;
+        use windows::Win32::System::Variant::VT_BLOB;
+
+        /// 激活完成通知：回调线程只置位并唤醒，激活结果由等待线程调用 GetActivateResult 获取
+        /// （与 windows-rs 官方 issue 验证过的做法一致，避免在系统回调线程里做 COM 调用与分配）。
+        struct ActivationShared {
+            done: std::sync::Mutex<bool>,
+            cv: Condvar,
+        }
+
+        // ---- 手写 COM 回调对象：IActivateAudioInterfaceCompletionHandler（同时应答 IAgileObject）----
+        // 回调对象生命周期由引用计数管理：本函数持有一份引用，系统 AddRef 一份；回调完成后各自 Release。
+        #[repr(C)]
+        struct CompletionVtbl {
+            query_interface: unsafe extern "system" fn(
+                *mut CompletionObj,
+                *const GUID,
+                *mut *mut c_void,
+            ) -> HRESULT,
+            add_ref: unsafe extern "system" fn(*mut CompletionObj) -> u32,
+            release: unsafe extern "system" fn(*mut CompletionObj) -> u32,
+            activate_completed:
+                unsafe extern "system" fn(*mut CompletionObj, *mut c_void) -> HRESULT,
+        }
+
+        #[repr(C)]
+        struct CompletionObj {
+            vtbl: *const CompletionVtbl,
+            refs: std::sync::atomic::AtomicU32,
+            shared: Arc<ActivationShared>,
+        }
+        unsafe impl Send for CompletionObj {}
+        unsafe impl Sync for CompletionObj {}
+
+        const S_OK: HRESULT = HRESULT(0);
+        const E_POINTER: HRESULT = HRESULT(0x8000_4003u32 as i32);
+        const E_NOINTERFACE: HRESULT = HRESULT(0x8000_4002u32 as i32);
+
+        unsafe extern "system" fn completion_query_interface(
+            this: *mut CompletionObj,
+            iid: *const GUID,
+            out: *mut *mut c_void,
+        ) -> HRESULT {
+            if out.is_null() || iid.is_null() {
+                return E_POINTER;
+            }
+            *out = std::ptr::null_mut();
+            let iid = &*iid;
+            const IID_IUNKNOWN: GUID = GUID::from_u128(0x0000_0000_0000_0000_c000_0000_0000_0046);
+            const IID_IAGILE_OBJECT: GUID =
+                GUID::from_u128(0x94ea_2b94_e9cc_49e0_c0ff_ee64_ca8f_5b90);
+            if *iid == IID_IUNKNOWN
+                || *iid == IID_IAGILE_OBJECT
+                || *iid == IActivateAudioInterfaceCompletionHandler::IID
+            {
+                completion_add_ref(this);
+                *out = this as *mut c_void;
+                S_OK
+            } else {
+                E_NOINTERFACE
+            }
+        }
+
+        unsafe extern "system" fn completion_add_ref(this: *mut CompletionObj) -> u32 {
+            let obj = &*this;
+            obj.refs.fetch_add(1, Ordering::SeqCst) + 1
+        }
+
+        unsafe extern "system" fn completion_release(this: *mut CompletionObj) -> u32 {
+            let obj = &*this;
+            let prev = obj.refs.fetch_sub(1, Ordering::SeqCst);
+            if prev == 1 {
+                drop(Box::from_raw(this));
+                0
+            } else {
+                prev - 1
+            }
+        }
+
+        unsafe extern "system" fn completion_activate(
+            this: *mut CompletionObj,
+            _op: *mut c_void,
+        ) -> HRESULT {
+            // 回调线程：只置位并唤醒等待线程，不做 COM 调用与堆分配
+            let obj = &*this;
+            if let Ok(mut g) = obj.shared.done.lock() {
+                *g = true;
+            }
+            obj.shared.cv.notify_all();
+            S_OK
+        }
+
+        static COMPLETION_VTBL: CompletionVtbl = CompletionVtbl {
+            query_interface: completion_query_interface,
+            add_ref: completion_add_ref,
+            release: completion_release,
+            activate_completed: completion_activate,
+        };
+
+        /// 激活进程回环采集客户端：EXCLUDE 模式排除当前进程树（本机延迟监听的声音不会被采集）。
+        /// 调用线程需已初始化 COM（MTA）。
+        unsafe fn activate_process_loopback(exclude_pid: u32) -> Result<IAudioClient, String> {
+            let params: &'static mut AUDIOCLIENT_ACTIVATION_PARAMS =
+                Box::leak(Box::new(AUDIOCLIENT_ACTIVATION_PARAMS::default()));
+            params.ActivationType = AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK;
+            params.Anonymous = AUDIOCLIENT_ACTIVATION_PARAMS_0 {
+                ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
+                    TargetProcessId: exclude_pid,
+                    ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
+                },
+            };
+            let pv: &'static mut PROPVARIANT = Box::leak(Box::new(PROPVARIANT::default()));
+            {
+                let inner: &mut windows::Win32::System::Com::StructuredStorage::PROPVARIANT_0_0 =
+                    &mut pv.Anonymous.Anonymous;
+                inner.vt = VT_BLOB;
+                inner.Anonymous.blob = BLOB {
+                    cbSize: std::mem::size_of::<AUDIOCLIENT_ACTIVATION_PARAMS>() as u32,
+                    pBlobData: params as *mut _ as *mut u8,
+                };
+            }
+            let shared = Arc::new(ActivationShared {
+                done: std::sync::Mutex::new(false),
+                cv: Condvar::new(),
+            });
+            // 创建回调对象（初始引用计数 1 由本函数持有）
+            let obj = Box::into_raw(Box::new(CompletionObj {
+                vtbl: &COMPLETION_VTBL as *const CompletionVtbl,
+                refs: std::sync::atomic::AtomicU32::new(1),
+                shared: Arc::clone(&shared),
+            }));
+            // 借出接口指针给 ActivateAudioInterfaceAsync（不转移引用所有权）
+            let iface = std::mem::ManuallyDrop::new(
+                IActivateAudioInterfaceCompletionHandler::from_raw(obj as *mut c_void),
+            );
+            let call = ActivateAudioInterfaceAsync(
+                VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
+                &IAudioClient::IID,
+                Some(pv as *const PROPVARIANT),
+                &*iface,
+            );
+            let op: IActivateAudioInterfaceAsyncOperation = match call {
+                Ok(op) => op,
+                Err(e) => {
+                    let _ = completion_release(obj);
+                    return Err(format!("调用 ActivateAudioInterfaceAsync 失败：{e}"));
+                }
+            };
+
+            // 等待回调（最多 3 秒）
+            let mut done = shared.done.lock().unwrap();
+            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            while !*done {
+                let now = std::time::Instant::now();
+                if now >= deadline {
+                    break;
+                }
+                let (g, _) = shared.cv.wait_timeout(done, deadline - now).unwrap();
+                done = g;
+            }
+            let completed = *done;
+            drop(done);
+            if !completed {
+                // 超时：回调对象不能释放（系统稍后仍可能回调并访问共享状态），按泄漏处理
+                drop(op);
+                return Err("进程回环激活超时".to_string());
+            }
+
+            // 在等待线程获取激活结果
+            let mut hr = HRESULT(0);
+            let mut iface_out: Option<windows::core::IUnknown> = None;
+            let res = op.GetActivateResult(&mut hr, &mut iface_out);
+            // 释放激活操作对象（否则会影响后续激活）；回调对象保持存活（回调线程返回路径可能仍访问共享状态），
+            // 每次启动会话仅泄漏一个几十字节对象，可接受
+            drop(op);
+            res.map_err(|e| format!("GetActivateResult 调用失败：{e}"))?;
+            if !hr.is_ok() {
+                return Err(format!(
+                    "进程回环激活失败（HRESULT {:#x}，需要 Windows 10 2004+）",
+                    hr.0
+                ));
+            }
+            let iface_out = iface_out.ok_or_else(|| "激活结果为空".to_string())?;
+            iface_out
+                .cast::<IAudioClient>()
+                .map_err(|e| format!("转换为 IAudioClient 失败：{e}"))
+        }
+
+        /// 32bit 浮点立体声 48kHz 的 IEEE_FLOAT 子格式 GUID（KSDATAFORMAT_SUBTYPE_IEEE_FLOAT）。
+        const SUBTYPE_IEEE_FLOAT: GUID =
+            GUID::from_u128(0x0000_0003_0000_0010_8000_00aa_0038_9b71);
+
+        unsafe fn run_process_loopback_inner(
+            stop: &Arc<AtomicBool>,
+            on_frame: &mut FrameHandler,
+            init_tx: &mpsc::Sender<Result<(), String>>,
+            gain: f32,
+        ) -> Result<(), String> {
+            let client = activate_process_loopback(std::process::id())?;
+            // 采集格式用 32bit 浮点立体声 48kHz：会话被压低到 -54dB 后仍能保留足够尾数精度，
+            // 读出后乘以 gain（1/DUCK_VOLUME）即可还原到接近原始 16bit 精度。
+            let ext = WAVEFORMATEXTENSIBLE {
+                Format: WAVEFORMATEX {
+                    wFormatTag: 0xFFFE, // WAVE_FORMAT_EXTENSIBLE
+                    nChannels: 2,
+                    nSamplesPerSec: 48_000,
+                    nAvgBytesPerSec: 48_000 * 8,
+                    nBlockAlign: 8,
+                    wBitsPerSample: 32,
+                    cbSize: (std::mem::size_of::<WAVEFORMATEXTENSIBLE>()
+                        - std::mem::size_of::<WAVEFORMATEX>()) as u16,
+                },
+                Samples: WAVEFORMATEXTENSIBLE_0 {
+                    wValidBitsPerSample: 32,
+                },
+                dwChannelMask: 0x3, // 前左 | 前右
+                SubFormat: SUBTYPE_IEEE_FLOAT,
+            };
+            client
+                .Initialize(
+                    AUDCLNT_SHAREMODE_SHARED,
+                    AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
+                    0,
+                    0,
+                    &ext.Format,
+                    None,
+                )
+                .map_err(|e| format!("初始化进程回环采集失败：{e}"))?;
+            let capture: IAudioCaptureClient = client
+                .GetService()
+                .map_err(|e| format!("获取进程回环采集客户端失败：{e}"))?;
+            client
+                .Start()
+                .map_err(|e| format!("启动进程回环采集失败：{e}"))?;
+            let _ = init_tx.send(Ok(()));
+
+            let mut clock = FrameClock::new(CAPTURE_FRAME_MS as i64);
+            let mut pending: Vec<i16> = Vec::with_capacity(CAPTURE_FRAME_SAMPLES * 2);
+            while !stop.load(Ordering::SeqCst) {
+                let mut packet = match capture.GetNextPacketSize() {
+                    Ok(n) => n,
+                    Err(_) => break,
+                };
+                if packet == 0 {
+                    thread::sleep(Duration::from_millis(3));
+                    continue;
+                }
+                while packet > 0 && !stop.load(Ordering::SeqCst) {
+                    let mut data: *mut u8 = null_mut();
+                    let mut frames: u32 = 0;
+                    let mut flags: u32 = 0;
+                    if capture
+                        .GetBuffer(&mut data, &mut frames, &mut flags, None, None)
+                        .is_err()
+                    {
+                        break;
+                    }
+                    if frames > 0 {
+                        let n = frames as usize * 2; // 立体声：每帧 2 个 f32
+                        let silent = (flags & (AUDCLNT_BUFFERFLAGS_SILENT.0 as u32)) != 0;
+                        if silent || data.is_null() {
+                            pending.extend(std::iter::repeat(0i16).take(n));
+                        } else {
+                            let s = std::slice::from_raw_parts(data as *const f32, n);
+                            for &v in s {
+                                let scaled = (v * gain).clamp(-1.0, 1.0);
+                                pending.push((scaled * 32767.0) as i16);
+                            }
+                        }
+                        // 切成 20ms 帧（1920 个 i16）
+                        while pending.len() >= CAPTURE_FRAME_SAMPLES {
+                            let rest = pending.split_off(CAPTURE_FRAME_SAMPLES);
+                            let frame_data = std::mem::replace(&mut pending, rest);
+                            let ts = clock.next();
+                            on_frame(CapturedFrame {
+                                data: frame_data,
+                                capture_ts_us: ts,
+                            });
+                        }
+                    }
+                    let _ = capture.ReleaseBuffer(frames);
+                    packet = capture.GetNextPacketSize().unwrap_or(0);
+                }
+            }
+            let _ = client.Stop();
+            Ok(())
+        }
+
+        fn run_process_loopback(
+            stop: Arc<AtomicBool>,
+            on_frame: &mut FrameHandler,
+            init_tx: mpsc::Sender<Result<(), String>>,
+            gain: f32,
+        ) {
+            unsafe {
+                // 等待回调不需要消息泵，后台采集线程使用 MTA 即可
+                let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
+                let need_uninit = hr.is_ok();
+                let result = run_process_loopback_inner(&stop, on_frame, &init_tx, gain);
+                if need_uninit {
+                    CoUninitialize();
+                }
+                if let Err(e) = result {
+                    let _ = init_tx.send(Err(e));
+                }
+            }
+        }
+
+        /// 进程回环采集源：采集除本进程外所有应用的声音（20ms/48kHz/立体声/16bit 帧）。
+        /// `gain` 为采集增益：会话被压低时传入 1/DUCK_VOLUME，把浮点采集信号还原到正常电平。
+        pub struct ProcessLoopbackSource {
+            gain: f32,
+            stop: Arc<AtomicBool>,
+            thread: Option<JoinHandle<()>>,
+        }
+
+        impl ProcessLoopbackSource {
+            pub fn new(gain: f32) -> Self {
+                Self {
+                    gain,
+                    stop: Arc::new(AtomicBool::new(false)),
+                    thread: None,
+                }
+            }
+        }
+
+        impl CaptureSource for ProcessLoopbackSource {
+            fn start(&mut self, mut on_frame: FrameHandler) -> Result<(), String> {
+                self.stop.store(false, Ordering::SeqCst);
+                let stop = Arc::clone(&self.stop);
+                let (tx, rx) = mpsc::channel::<Result<(), String>>();
+                let gain = self.gain;
+                let thread = thread::Builder::new()
+                    .name("proc-loopback".into())
+                    .spawn(move || run_process_loopback(stop, &mut on_frame, tx, gain))
+                    .map_err(|e| format!("启动进程回环采集线程失败：{e}"))?;
+                match rx.recv_timeout(Duration::from_secs(5)) {
+                    Ok(Ok(())) => {
+                        self.thread = Some(thread);
+                        Ok(())
+                    }
+                    Ok(Err(e)) => {
+                        let _ = thread.join();
+                        Err(e)
+                    }
+                    Err(_) => {
+                        self.stop.store(true, Ordering::SeqCst);
+                        Err("启动进程回环采集超时".to_string())
+                    }
+                }
+            }
+
+            fn stop(&mut self) {
+                self.stop.store(true, Ordering::SeqCst);
+                if let Some(h) = self.thread.take() {
+                    let _ = h.join();
+                }
+            }
+        }
+
+    }    /// 保留给未来使用的空指针辅助（避免 NonNull 未使用告警）。
     #[allow(dead_code)]
     fn non_null(p: *mut c_void) -> Option<NonNull<c_void>> {
         NonNull::new(p)

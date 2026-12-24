@@ -10,12 +10,13 @@ use std::time::Duration;
 use crate::capture::{create_capture, CaptureConfig, CaptureSource, FrameHandler};
 use crate::clock::now_us;
 use crate::discovery::encode_beacon_payload;
+use crate::local_monitor::{start_local_monitor, LocalMonitorHandle};
 use crate::playback::{spawn_playback, PlaybackHandle};
 use crate::protocol::*;
 use crate::quality::{AudioQuality, TransportMode, TransportPolicy};
 use crate::receiver_session::{ReceiverSession, ReceiverSnapshot, ReceiverState};
 use crate::sink::SinkConfig;
-use crate::source_pipeline::{start_source_pipeline, SourcePipelineHandle};
+use crate::source_pipeline::{start_source_pipeline, SourcePipelineHandle, SourcePipelineSender};
 use crate::source_session::{multicast_group_for_session, PeerInfo, SourceSession};
 use crate::udp::{
     detect_local_ip, format_multicast_group, local_ipv4_for_target, DiscoveryService, DiscoverySocket,
@@ -33,6 +34,8 @@ pub struct SourceOptions {
     pub bind_port: u16,
     /// 是否启用自动发现（绑定 57430 并广播 BEACON）。
     pub discovery: bool,
+    /// 是否启用本机同步监听（Windows 系统声音采集时：压低其他应用原声 + 本机按延迟 D 延迟播放）。
+    pub local_sync: bool,
 }
 
 /// 接收端启动参数。
@@ -69,6 +72,10 @@ pub struct SourceUiStatus {
     pub message: String,
     pub rejected_packets: u64,
     pub expired_peers: u64,
+    /// 本机同步监听是否生效。
+    pub local_monitor: bool,
+    /// 当前被压低原音量的其他应用会话数。
+    pub ducked_sessions: usize,
 }
 
 /// 接收端状态快照（供界面展示）。
@@ -185,6 +192,9 @@ pub struct RunningSource {
     pub capture_label: String,
     pub local_ip: String,
     pub message: String,
+    monitor: Option<Arc<LocalMonitorHandle>>,
+    #[cfg(windows)]
+    ducker: Option<crate::win_audio::SessionDucker>,
 }
 
 impl RunningSource {
@@ -192,6 +202,14 @@ impl RunningSource {
         self.control_running.store(false, Ordering::SeqCst);
         if let Some(h) = self.control_thread.take() {
             let _ = h.join();
+        }
+        // 先恢复其他应用原音量（压低），再停止本机监听与采集
+        #[cfg(windows)]
+        if let Some(mut d) = self.ducker.take() {
+            d.stop();
+        }
+        if let Some(m) = self.monitor.take() {
+            m.stop();
         }
         if let Some(c) = self.capture.as_mut() {
             c.stop();
@@ -217,6 +235,19 @@ impl RunningSource {
             + st.encoded_dropped.load(Ordering::Relaxed)
             + st.backlog_dropped.load(Ordering::Relaxed)
             + self.udp.dropped_frames();
+        let local_monitor = self.monitor.is_some();
+        #[cfg(windows)]
+        let ducked_sessions = self.ducker.as_ref().map(|d| d.ducked_count()).unwrap_or(0);
+        #[cfg(not(windows))]
+        let ducked_sessions = 0usize;
+        let capture_label = if local_monitor {
+            format!(
+                "{}（本机同步监听中，原声已压低 {} 个应用）",
+                self.capture_label, ducked_sessions
+            )
+        } else {
+            self.capture_label.clone()
+        };
         SourceUiStatus {
             device_name: self.device_name.clone(),
             quality: self.quality,
@@ -241,10 +272,12 @@ impl RunningSource {
             audio_port: self.udp.local_port,
             sent_frames: sent,
             dropped_frames: dropped,
-            capture_label: self.capture_label.clone(),
+            capture_label,
             message: self.message.clone(),
             rejected_packets: snap.rejected_packets,
             expired_peers: snap.expired_peers,
+            local_monitor,
+            ducked_sessions,
         }
     }
 }
@@ -530,16 +563,79 @@ impl Engine {
             });
         }
 
+        // 本机同步监听（Windows）：进程回环采集（排除本进程树）+ 压低其他应用原声 + 本机按延迟 D 延迟播放
+        let mut monitor: Option<Arc<LocalMonitorHandle>> = None;
+        #[cfg(windows)]
+        let mut ducker: Option<crate::win_audio::SessionDucker> = None;
+        let mut use_proc_loopback = false;
+        let mut capture_label = describe_capture(&opts.capture);
+        let mut extra_note: Option<String> = None;
+        #[cfg(windows)]
+        if opts.local_sync && matches!(opts.capture, CaptureConfig::SystemLoopback { .. }) {
+            match start_local_monitor(Arc::clone(&session), None) {
+                Ok(m) => match crate::win_audio::SessionDucker::start() {
+                    Ok(d) => {
+                        monitor = Some(m);
+                        ducker = Some(d);
+                        use_proc_loopback = true;
+                        capture_label = "系统声音（进程回环）".to_string();
+                    }
+                    Err(e) => {
+                        m.stop();
+                        extra_note = Some(format!(
+                            "本机同步监听不可用（压低原声失败：{e}），本机声音会比接收端提前约延迟 D"
+                        ));
+                    }
+                },
+                Err(e) => {
+                    extra_note = Some(format!(
+                        "本机同步监听不可用（{e}），本机声音会比接收端提前约延迟 D"
+                    ));
+                }
+            }
+        }
+
         // 编码管线
         let mut pipeline = start_source_pipeline(Arc::clone(&session), Arc::clone(&udp), opts.quality);
 
-        // 采集源
-        let capture_label = describe_capture(&opts.capture);
-        let mut capture = create_capture(&opts.capture);
-        {
-            let sender = pipeline.sender.clone();
-            let on_frame: FrameHandler = Box::new(move |frame| sender.on_captured_frame(&frame));
-            if let Err(e) = capture.start(on_frame) {
+        // 采集源：本机同步用进程回环（float32 + 增益补偿），否则用普通采集源（设备回环/测试音源等）
+        #[cfg(windows)]
+        let mut capture: Box<dyn CaptureSource> = if use_proc_loopback {
+            Box::new(
+                crate::capture::wasapi::proc_loopback::ProcessLoopbackSource::new(
+                    crate::win_audio::DUCK_GAIN,
+                ),
+            )
+        } else {
+            create_capture(&opts.capture)
+        };
+        #[cfg(not(windows))]
+        let mut capture: Box<dyn CaptureSource> = create_capture(&opts.capture);
+
+        if let Err(e) = capture.start(make_on_frame(pipeline.sender.clone(), monitor.clone())) {
+            if use_proc_loopback {
+                // 进程回环不可用（如旧版 Windows）：停止监听与压低，回退为设备回环采集
+                if let Some(m) = monitor.take() {
+                    m.stop();
+                }
+                #[cfg(windows)]
+                if let Some(mut d) = ducker.take() {
+                    d.stop();
+                }
+                capture_label = describe_capture(&opts.capture);
+                extra_note = Some(format!(
+                    "进程回环采集不可用（{e}），已回退为系统回环采集：本机声音会比接收端提前约延迟 D"
+                ));
+                capture = create_capture(&opts.capture);
+                if let Err(e2) = capture.start(make_on_frame(pipeline.sender.clone(), None)) {
+                    pipeline.stop();
+                    udp.stop();
+                    if let Some(d) = &discovery {
+                        d.stop();
+                    }
+                    return Err(format!("采集启动失败：{e2}"));
+                }
+            } else {
                 pipeline.stop();
                 udp.stop();
                 if let Some(d) = &discovery {
@@ -547,6 +643,14 @@ impl Engine {
                 }
                 return Err(format!("采集启动失败：{e}"));
             }
+        }
+        if let Some(extra) = extra_note {
+            if message.is_empty() {
+                message = extra;
+            } else {
+                message = format!("{message}；{extra}");
+            }
+            self.notice = Some(message.clone());
         }
 
         // 初始传输方式同步到 UDP 发送线程
@@ -608,6 +712,9 @@ impl Engine {
             capture_label,
             local_ip,
             message,
+            monitor,
+            #[cfg(windows)]
+            ducker,
         });
         Ok(())
     }
@@ -705,6 +812,19 @@ impl Engine {
         self.notice = if message.is_empty() { None } else { Some(message) };
         Ok(())
     }
+}
+
+/// 构造采集帧回调：送入编码管线，并在启用本机同步监听时同时送入本机延迟监听。
+fn make_on_frame(
+    sender: SourcePipelineSender,
+    mon: Option<Arc<LocalMonitorHandle>>,
+) -> FrameHandler {
+    Box::new(move |frame| {
+        sender.on_captured_frame(&frame);
+        if let Some(m) = &mon {
+            m.push_frame(&frame);
+        }
+    })
 }
 
 /// 采集源的中文描述（界面展示）。

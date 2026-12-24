@@ -126,6 +126,7 @@ fn run_selftest_once(q: AudioQuality) -> Result<String, String> {
         capture: CaptureConfig::Tone,
         bind_port: 0,
         discovery: false,
+        local_sync: false,
     })?;
     let src_port = engine
         .source

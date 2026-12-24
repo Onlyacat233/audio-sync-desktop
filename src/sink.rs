@@ -260,35 +260,53 @@ impl CpalSink {
         {
             default_cfg
         } else {
-            // 默认格式不是 48kHz 立体声时，尝试在支持范围中查找 48kHz 立体声
-            let mut found = None;
+            // 默认格式不是 48kHz 立体声时，在支持范围中查找 48kHz 立体声，
+            // 并优先选择常用/高质量采样格式（F32 > I16 > I32 > U16 > 其他），避免落到 U8 等低位深格式
+            let mut found: Option<(u8, SupportedStreamConfig)> = None;
             if let Ok(ranges) = device.supported_output_configs() {
                 for r in ranges {
                     if r.channels() as usize == CHANNELS
                         && r.min_sample_rate() <= SAMPLE_RATE
                         && r.max_sample_rate() >= SAMPLE_RATE
                     {
-                        found = Some(r.with_sample_rate(SAMPLE_RATE));
-                        break;
+                        let prio = sample_format_priority(r.sample_format());
+                        let better = match &found {
+                            None => true,
+                            Some((p, _)) => prio < *p,
+                        };
+                        if better {
+                            found = Some((prio, r.with_sample_rate(SAMPLE_RATE)));
+                        }
                     }
                 }
             }
-            found.ok_or_else(|| {
-                format!(
-                    "输出设备「{name}」默认格式为 {}Hz/{}声道，且不支持 48kHz 立体声，无法保证同步时间轴，请选择其他输出设备",
-                    default_cfg.sample_rate(),
-                    default_cfg.channels()
-                )
-            })?
+            found
+                .map(|(_, c)| c)
+                .ok_or_else(|| {
+                    format!(
+                        "输出设备「{name}」默认格式为 {}Hz/{}声道，且不支持 48kHz 立体声，无法保证同步时间轴，请选择其他输出设备",
+                        default_cfg.sample_rate(),
+                        default_cfg.channels()
+                    )
+                })?
         };
         let format = chosen.sample_format();
         let config: StreamConfig = chosen.config();
         let shared = Arc::new(SinkShared::new(8));
+        // 支持 cpal 的全部 PCM 采样格式（Realtek 等设备可能只提供 U8/U16 等格式）
         let stream = match format {
-            SampleFormat::I16 => write_stream::<i16>(&device, &config, Arc::clone(&shared)),
             SampleFormat::F32 => write_stream::<f32>(&device, &config, Arc::clone(&shared)),
-            SampleFormat::U16 => write_stream::<u16>(&device, &config, Arc::clone(&shared)),
+            SampleFormat::I16 => write_stream::<i16>(&device, &config, Arc::clone(&shared)),
             SampleFormat::I32 => write_stream::<i32>(&device, &config, Arc::clone(&shared)),
+            SampleFormat::U16 => write_stream::<u16>(&device, &config, Arc::clone(&shared)),
+            SampleFormat::I8 => write_stream::<i8>(&device, &config, Arc::clone(&shared)),
+            SampleFormat::U8 => write_stream::<u8>(&device, &config, Arc::clone(&shared)),
+            SampleFormat::I24 => write_stream::<cpal::I24>(&device, &config, Arc::clone(&shared)),
+            SampleFormat::U24 => write_stream::<cpal::U24>(&device, &config, Arc::clone(&shared)),
+            SampleFormat::I64 => write_stream::<i64>(&device, &config, Arc::clone(&shared)),
+            SampleFormat::U32 => write_stream::<u32>(&device, &config, Arc::clone(&shared)),
+            SampleFormat::U64 => write_stream::<u64>(&device, &config, Arc::clone(&shared)),
+            SampleFormat::F64 => write_stream::<f64>(&device, &config, Arc::clone(&shared)),
             other => Err(format!("不支持的输出采样格式：{other:?}")),
         }?;
         Ok(Self {
@@ -352,6 +370,25 @@ impl AudioSink for CpalSink {
     }
 }
 
+/// 采样格式优先级（数字越小越优先）：浮点/16bit 优先，其次 32bit/24bit，最后 8bit。
+fn sample_format_priority(f: SampleFormat) -> u8 {
+    match f {
+        SampleFormat::F32 => 0,
+        SampleFormat::I16 => 1,
+        SampleFormat::F64 => 2,
+        SampleFormat::I32 => 3,
+        SampleFormat::I24 => 4,
+        SampleFormat::U16 => 5,
+        SampleFormat::U32 => 6,
+        SampleFormat::U24 => 7,
+        SampleFormat::I64 => 8,
+        SampleFormat::U64 => 9,
+        SampleFormat::I8 => 10,
+        SampleFormat::U8 => 11,
+        _ => 20,
+    }
+}
+
 impl Drop for CpalSink {
     fn drop(&mut self) {
         self.shared.running.store(false, Ordering::Relaxed);
@@ -403,4 +440,21 @@ pub fn list_input_devices() -> Vec<String> {
         }
     }
     names
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cpal::Sample;
+
+    /// U8 输出回归：优先选择高质量格式，且 16bit → u8 的静音中心必须落在 128。
+    #[test]
+    fn u8_output_center_and_format_priority() {
+        assert_eq!(u8::from_sample(0i16), 128);
+        assert!(u8::from_sample(32767i16) > 240);
+        assert!(u8::from_sample(-32768i16) < 16);
+        assert!(sample_format_priority(SampleFormat::F32) < sample_format_priority(SampleFormat::U8));
+        assert!(sample_format_priority(SampleFormat::I16) < sample_format_priority(SampleFormat::U8));
+        assert!(sample_format_priority(SampleFormat::I32) < sample_format_priority(SampleFormat::U8));
+    }
 }

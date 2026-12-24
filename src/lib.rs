@@ -17,6 +17,7 @@ pub mod conceal;
 pub mod discovery;
 pub mod engine;
 pub mod jitter;
+pub mod local_monitor;
 pub mod opus_codec;
 pub mod protocol;
 pub mod quality;
@@ -30,6 +31,9 @@ pub mod timeline;
 pub mod udp;
 pub mod ui;
 pub mod util;
+
+#[cfg(windows)]
+pub mod win_audio;
 
 pub mod playback {
     //! 兼容别名：接收端播放管线模块。
