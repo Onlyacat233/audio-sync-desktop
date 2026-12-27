@@ -2,12 +2,13 @@
 
 [![Version](https://img.shields.io/badge/version-1.0.0-blue)](../../releases/latest)
 ![Platform](https://img.shields.io/badge/Windows-10%2F11%20x64-0078D4?logo=windows&logoColor=white)
+![Platform](https://img.shields.io/badge/Linux-x86__64-FCC624?logo=linux&logoColor=black)
 ![Rust](https://img.shields.io/badge/Rust-1.80%2B-000000?logo=rust&logoColor=white)
 [![License: GPLNC-1.0](https://img.shields.io/badge/license-GPLNC--1.0-blue.svg)](LICENSE)
 
-Audio Sync for desktop（音频同步桌面端）是音频同步（Audio Sync）的 Windows 桌面端：连接 Android 端（或另一台桌面端）的发送端，让电脑与手机同步出声；也可以把电脑正在播放的声音同步发送给多台接收端。与 Android 端 1.1.x 使用同一套协议（**协议 v2**）：一台设备播放声音，其他设备按统一延迟同步出声。
+Audio Sync for desktop（音频同步桌面端）是音频同步（Audio Sync）的 Windows / Linux 桌面端：连接 Android 端（或另一台桌面端）的发送端，让电脑与手机同步出声；也可以把电脑正在播放的声音同步发送给多台接收端。与 Android 端 1.1.x 使用同一套协议（**协议 v2**）：一台设备播放声音，其他设备按统一延迟同步出声。
 
-> LAN Wi‑Fi audio sync desktop app for Windows — receiver and source, protocol v2 compatible with Android 1.1.x.
+> LAN Wi‑Fi audio sync desktop app for Windows & Linux — receiver and source, protocol v2 compatible with Android 1.1.x.
 
 <p align="center">
   <img src="docs/images/source.png" width="430" alt="发送端界面" />
@@ -35,8 +36,8 @@ Audio Sync for desktop（音频同步桌面端）是音频同步（Audio Sync）
 ## 功能特性
 
 - **发送端（电脑播放的声音同步到手机）**
-  - **采集源**：Windows 使用 **WASAPI 回环 / 进程回环**采集系统正在播放的声音（音乐 / 视频 / 网页声均可）；另内置 **测试音源（440/660Hz）** 便于无音频设备时验证全链路。
-  - **Windows 本机延迟同步播放**（默认开启）：按会话延迟 D 在本机延迟播放采集到的系统声音，与手机等接收端同步；采集期间临时压低默认输出设备上其他应用的原声音量（约 -54dB），停止会话后自动恢复。可在发送端页关闭（关闭后本机原声立即出声，会比接收端提前约延迟 D）；系统不支持进程回环或启动失败时会自动回退为设备回环并提示。
+  - **采集源**：Windows 使用 **WASAPI 回环 / 进程回环**采集系统正在播放的声音（音乐 / 视频 / 网页声均可）；Linux 使用 **PulseAudio / PipeWire 输出监听与虚拟同步回环**；另内置 **测试音源（440/660Hz）** 便于无音频设备时验证全链路。
+  - **Windows / Linux 本机延迟同步播放**（默认开启）：按会话延迟 D 在本机延迟播放采集到的系统声音，与手机等接收端同步。Windows 使用进程回环 + 临时压低其他应用音量（约 -54dB）；Linux（PulseAudio / PipeWire）通过临时虚拟同步设备无损接管其他应用音频流，停止会话后自动恢复。可在发送端页关闭（关闭后本机原声立即出声，会比接收端提前约延迟 D）。
   - **4 档音质**：无损（PCM 48kHz/16bit 直通，约 1.54Mbps，每 5ms 一个音频包）、高（Opus 384kbps）、标准（Opus 256kbps，默认）、省流（Opus 128kbps）；编码失败自动回退 ADPCM 384kbps。
   - **组播 / 单播传输**：默认「自动」，优先使用局域网组播（发送端只发一份，所有接收端共享，更省带宽与空口）；路由器 / AP 不支持组播、接收端收不到组播或持续明显丢包 / 卡顿（迟到、欠载）时自动回退单播并在本会话保持稳定；也可手动选择「组播」或「单播」。**注意：部分手机熄屏 / 锁屏后会暂停接收组播；若追求熄屏不断流，请选择「单播」。**
   - **自动发现与接收端列表**：每秒广播 BEACON 并单播应答 PROBE；显示每个已连接接收端的地址、RTT、丢帧、迟到、缓冲与组播确认状态。
@@ -52,13 +53,20 @@ Audio Sync for desktop（音频同步桌面端）是音频同步（Audio Sync）
 
 ## 下载与运行
 
-- **下载**：从 [Releases](../../releases/latest) 下载单个可执行文件：
-  - `audio-sync-v1.0.0-windows-x64.exe`：Windows 单文件版（约 8.1 MB），双击即可运行，无需安装。
-- **系统要求**：Windows 10（建议 1809 及以上）/ Windows 11，x64。发布版为单个 `audio-sync.exe`，仅依赖 Windows 系统 DLL（含系统自带的 msvcrt / OpenGL32 等），无需安装 VC++ 运行库或 MinGW 运行库。
-- **运行**：双击 `audio-sync.exe` 打开图形界面（启动不会弹出终端窗口）。首次运行如弹出 Windows 防火墙提示，请允许 **专用网络**（UDP 57421、57430），否则自动发现或连接会失败。
-- **命令行诊断**：在终端执行 `audio-sync.exe --version`、`audio-sync.exe --devices` 或 `audio-sync.exe --selftest all` 可查看版本、设备列表与同机自检结果。
+- **下载**：从 [Releases](../../releases/latest) 下载对应平台安装包或可执行文件：
+  - **Windows**：`audio-sync-v1.0.0-windows-x64.exe`（单文件版，约 8.1 MB，双击即可运行，无需安装）
+  - **Linux**：
+    - `audio-sync-v1.0.0-linux-x86_64.tar.gz`（便携二进制包，含 `.desktop` 与 `install.sh`）
+    - `audio-sync_1.0.0_amd64.deb`（Debian / Ubuntu）
+    - `audio-sync-1.0.0-1.x86_64.rpm`（Fedora / RHEL / openSUSE）
+    - `audio-sync-v1.0.0-x86_64.AppImage`（通用 AppImage）
+    - `audio-sync-desktop-1.0.0-1-x86_64.pkg.tar.zst` / `packaging/linux/arch/PKGBUILD`（Arch Linux）
+    - `audio-sync-v1.0.0-x86_64.flatpak`（Flatpak）
+- **系统要求**：Windows 10（建议 1809 及以上）/ Windows 11，x64；或主流桌面 Linux x86_64（需 `libpulse` / `pipewire-pulse`、`alsa-lib`、`libgl1`）。
+- **运行**：双击 `audio-sync.exe` 或从桌面应用菜单启动（Windows 启动不会弹出终端窗口）。首次运行如弹出防火墙提示，请放行 **UDP 57421、57430**。
+- **命令行诊断**：在终端执行 `audio-sync --version`、`audio-sync --devices` 或 `audio-sync --selftest all` 可查看版本、设备列表与同机自检结果。
 - **版本兼容**：仅与 Android 端 **1.1.x（协议 v2）** 互通；不兼容 Android 1.0.x。
-- 界面中文字体从系统字体加载（微软雅黑 / 黑体 / 宋体）。
+- 界面中文字体从系统字体加载（Windows 微软雅黑 / 黑体 / 宋体；Linux 通过 `fc-match` 动态查找系统字体）。
 
 ## 使用说明
 
@@ -95,6 +103,9 @@ Audio Sync for desktop（音频同步桌面端）是音频同步（Audio Sync）
 - 所有设备连接同一 Wi‑Fi / 局域网（或手机热点），关闭 VPN，路由器需关闭 **AP 隔离**（客户端隔离），否则设备无法互连、自动发现也会失效。
 - 使用端口：音频 / 控制 **UDP 57421**（单播与组播 `239.255.X.Y` 共用，TTL=1 仅限本网段），自动发现 **UDP 57430**。
 - Windows 首次监听会弹出防火墙提示，请允许 **专用网络**（UDP 57421、57430）。
+- Linux 防火墙放行示例：
+  - `ufw`：`sudo ufw allow 57421/udp && sudo ufw allow 57430/udp`
+  - `firewalld`：`sudo firewall-cmd --add-port=57421/udp --add-port=57430/udp`
 - **带宽**：无损档约 1.54Mbps / 接收端；高 384kbps、标准 256kbps、省流 128kbps。组播时发送端只发一份流量，实际转发效率取决于路由器 / AP。
 - **组播回退**：自动模式下若 800ms 内探测不到组播、接收端持续收不到组播音频，或接收端在组播下持续丢包 / 卡顿（迟到、欠载），源端会自动回退单播并在本会话保持；Wi‑Fi 组播丢包严重或网络不支持组播时，也可以直接在发送端选「单播」。
 - 建议使用 5GHz Wi‑Fi，尤其是无损档或连接设备较多时。
@@ -166,6 +177,11 @@ Audio Sync for desktop（音频同步桌面端）是音频同步（Audio Sync）
 ```powershell
 # Windows（PowerShell）
 .\scripts\build-windows.ps1
+```
+
+```bash
+# Linux（生成 tar.gz / deb / rpm / AppImage / pacman / flatpak）
+./scripts/build-linux.sh
 ```
 
 - 推荐使用 rustup 的 **MSVC 工具链**（rustup 默认配置，需要安装 Visual Studio 生成工具），不受非 ASCII 工程路径与 GNU 工具链 raw-dylib / dlltool 问题影响。使用 GNU 工具链（`stable-x86_64-pc-windows-gnu`）时的注意事项见 [docs/RELEASE.md](docs/RELEASE.md)。

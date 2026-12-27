@@ -22,6 +22,13 @@
 ## 产物命名
 
 - Windows：`dist/audio-sync-v<版本>-windows-x64.exe`（单文件可执行文件）。
+- Linux（`scripts/build-linux.sh`）：
+  - `dist/audio-sync-v<版本>-linux-x86_64.tar.gz`（二进制 + `.desktop` + 图标 + `install.sh`）
+  - `dist/audio-sync_<版本>_amd64.deb`（Debian / Ubuntu）
+  - `dist/audio-sync-<版本>-1.x86_64.rpm`（Fedora / RHEL / openSUSE）
+  - `dist/audio-sync-v<版本>-x86_64.AppImage`（通用 AppImage）
+  - `dist/audio-sync-desktop-<版本>-1-x86_64.pkg.tar.zst`（Arch Linux / `packaging/linux/arch/PKGBUILD`）
+  - `dist/audio-sync-v<版本>-x86_64.flatpak`（Flatpak bundle）
 
 ## 构建环境提示（Windows + rustup GNU 工具链）
 
